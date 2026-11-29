@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# 와치독 끄기.  사용: scripts/watchdog_off.sh [--all]
-#
-#   systemd 유닛(sensor-watchdog.service)이 돌고 있으면 그걸 끄고,
-#   scripts/watchdog_on.sh 가 직접 띄운 프로세스가 있으면 그것도 끈다 (SIGINT → 5초 뒤 SIGKILL).
-#   기본은 센서 드라이버(lidar.service 등)를 건드리지 않는다.
-#   --all : 와치독이 재시작해서 띄운 센서 유닛까지 끈다. 목록은 와치독이
-#           ~/.local/state/sensor_watchdog/started_units 에 적어 둔 것(한 줄에 "유닛<TAB>systemctl 명령")이고,
-#           사람이 직접 띄운 유닛은 목록에 없으므로 건드리지 않는다. 와치독을 먼저 끄고 나서 유닛을 끈다.
+# 와치독 끄기: watchdog_off.sh [--all]
+# 센서 드라이버는 안 건드림
+# --all : 와치독이 재시작해서 띄운 센서 유닛(started_units 파일에 적힌 것)까지 끔
 set -uo pipefail
 
 STATE_DIR="$HOME/.local/state/sensor_watchdog"
@@ -23,7 +18,7 @@ for a in "$@"; do
 done
 done=0
 
-# 1) 와치독 먼저. 센서를 먼저 끄면 와치독이 "발행자가 사라졌다"고 보고 다시 켠다.
+# 와치독 먼저. 센서부터 끄면 와치독이 다시 켜버림
 if systemctl --user is-active --quiet "$UNIT" 2>/dev/null; then
     systemctl --user stop "$UNIT"
     echo "systemd 유닛 $UNIT 껐음"
@@ -53,7 +48,7 @@ if [ "$done" = 0 ]; then
     echo "켜져 있는 와치독이 없습니다."
 fi
 
-# 2) --all : 와치독이 띄운 유닛
+# --all : 와치독이 띄운 유닛
 if [ "$ALL" = 1 ]; then
     if [ ! -s "$STARTED_FILE" ]; then
         echo "와치독이 띄운 센서 유닛이 없습니다 ($STARTED_FILE 없음)."

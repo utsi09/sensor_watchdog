@@ -1,38 +1,28 @@
 #!/usr/bin/env python3
-"""실차 로스백으로 와치독을 통째로 돌려 보는 자동 테스트.
+"""실차 로스백을 재생하면서 고장을 흉내 내고 와치독이 제대로 반응하는지 보는 테스트
+센서 토픽 하나를 중계기로 가로채서 발행자/노드를 없애고, 가짜 드라이버 diag 도 발행함
+진짜 systemctl 은 안 부름. 실패가 하나라도 있으면 종료 코드 1
 
-와치독은 센서 토픽을 구독하지 않고 그래프(발행자·노드 유무)와 드라이버 /diagnostics 만 본다.
-이 테스트는 백을 재생하면서 센서 토픽 하나를 중계기로 가로채 "발행자가 사라짐", "노드가 사라짐"
-같은 고장을 흉내 내고, 가짜 드라이버 diag 를 발행해 "diag ERROR / 보고 끊김"도 흉내 낸다.
-진짜 watchdog_node 가 /diagnostics 로 내보내는 상태 변화를 받아서 "기대한 시각 안에 기대한
-상태가 됐는가, 다른 센서는 건드리지 않았는가, 센서 토픽 Hz 가 떨어지지 않는가"를 확인한다.
-끝나면 PASS/FAIL 과 타임라인을 찍고 실패가 하나라도 있으면 종료 코드 1.
-
-사용 (ROS 2 Humble + 이 패키지가 source 된 셸에서):
-  python3 test/bag_fault_test.py <백_폴더>                       # 기본: 모든 시나리오 차례로
+  python3 test/bag_fault_test.py <백_폴더>                       # 전부
   python3 test/bag_fault_test.py <백_폴더> --scenario vanish      # 하나만
   python3 test/bag_fault_test.py <백_폴더> --config config/ipc.yaml --fault-sensor gps
 
-시나리오 (기본 고장 대상 = sensors 목록의 첫 센서, --at 초 뒤에 주입):
-  healthy       고장 없이 재생. 전부 HEALTHY 가 되고 끝까지 유지돼야 한다 (오탐 검사)
-  vanish        발행자 자체가 사라짐               → NO_PUBLISHER 로 행동
-  node_gone     드라이버 노드가 사라짐 (node_name 검사) → NODE_NOT_VISIBLE 로 행동
-  flap          발행자가 0.5초 사라졌다 돌아옴      → fault_hold_sec 안이라 행동하면 안 됨 (디스커버리 흔들림 오탐 검사)
-  stall_blind   발행자는 살아 있고 데이터만 멈춤    → diag 가 없으면 못 잡는다 (설계상 한계를 고정하는 테스트: HEALTHY 유지)
-  diag_error    가짜 드라이버 diag 가 ERROR 로 바뀜  → DIAG_ERROR 로 행동 (slow hold 뒤)
-  diag_stale    가짜 드라이버 diag 보고가 끊김      → DIAG_STALE 로 행동
-  diag_warn     가짜 드라이버 diag 가 WARN 만 냄     → 고장 아님. HEALTHY 유지 (오탐 검사)
-  recover       발행자 사라짐 → 가짜 systemctl 이 "restart" 를 받으면 발행자를 다시 만듦
-                → 행동 1회 뒤 HEALTHY 로 복귀해야 한다 (복구 경로 끝까지)
-  all_lidars    같은 유닛의 센서 발행자를 전부 없앰 → 유닛 재시작은 정확히 1회, 전부 복귀
-  duplicate     recover 와 같지만 재시작 뒤 발행자가 둘 생김 (옛 프로세스가 안 죽은 상황)
-                → 와치독이 띄운 유닛만 "stop" 1회 → 하나 남고 HEALTHY. restart 는 1회뿐
-  duplicate_foreign  와치독이 띄운 적 없는데 발행자가 둘 → DUPLICATE_NOT_OURS 보고만, systemctl 호출 없음
-  hz_impact     같은 구간을 와치독 없이 / 있이 재생하고 독립 구독자가 센서 토픽 수신 Hz 를 잰다
-                → Hz 가 떨어지지 않아야 하고(기본 허용 1 %), 센서 토픽 구독자 수가 늘지 않아야 한다
+시나리오 (고장 대상은 sensors 의 첫 센서, --at 초 뒤에 주입)
+  healthy            고장 없음. 끝까지 HEALTHY 여야 함
+  vanish             발행자가 사라짐 -> NO_PUBLISHER 로 행동
+  node_gone          노드가 사라짐 -> NODE_NOT_VISIBLE 로 행동
+  flap               발행자가 0.5초 사라졌다 돌아옴 -> 행동하면 안 됨
+  stall_blind        발행자는 있고 데이터만 멈춤 -> diag 없으면 못 잡음 (HEALTHY 유지)
+  diag_error         가짜 diag 가 ERROR -> DIAG_ERROR 로 행동
+  diag_stale         가짜 diag 보고가 끊김 -> DIAG_STALE 로 행동
+  diag_warn          가짜 diag 가 WARN 만 -> HEALTHY 유지
+  recover            발행자 사라짐 -> 가짜 systemctl 이 restart 받으면 다시 만듦 -> HEALTHY 복귀
+  all_lidars         같은 유닛 센서 전부 사라짐 -> 재시작은 1회만, 전부 복귀
+  duplicate          재시작 뒤 발행자가 둘 -> 와치독이 띄운 유닛만 stop 1회
+  duplicate_foreign  와치독과 상관없이 발행자가 둘 -> 보고만, systemctl 호출 없음
+  hz_impact          와치독 없이/있이 재생해서 센서 토픽 Hz 가 안 떨어지는지 확인
 
-"행동"은 --mode 에 따라 dry_run 의 DRY_RUN_WOULD_* 상태이거나(기본), 가짜 systemctl 호출이다.
-recover / all_lidars 는 항상 가짜 systemctl 을 쓴다. 진짜 systemctl 은 절대 부르지 않는다.
+행동은 --mode 에 따라 DRY_RUN_WOULD_* 상태(기본)이거나 가짜 systemctl 호출
 """
 import argparse
 import os

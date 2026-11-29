@@ -1,21 +1,4 @@
-// sensor_watchdog: ROS 2 Humble 센서 감시 노드 (ROS 연동 부분)
-//
-// 하는 일
-//   1. 센서 토픽은 구독하지 않는다. 0.2초마다 DDS 그래프에서 "노드가 보이는가", "토픽에 발행자가
-//      몇 개인가"를 묻고, 드라이버가 /diagnostics 를 내면 그 보고(level, 끊김)를 본다.
-//      → 실차에서 구독자가 하나 더 붙으면 라이다 발행 주기가 떨어지는 문제가 있어 데이터 경로에
-//        아무것도 붙이지 않는다. 구독은 /diagnostics 하나(와 선택인 안전 게이트)뿐이다.
-//   2. 판정 결과를 /diagnostics 로 발행한다 (1초마다)
-//   3. 고장이 지속되면 사다리(lifecycle → service → power)를 한 칸씩 올라간다
-//   4. 단, 안전 게이트(gate_topic)가 허용하고 공통 원인이 아닐 때만 행동한다
-//      (공통 원인은 복구 단위=유닛 기준. 한 유닛을 공유하는 센서는 한 번만 재시작한다)
-//   5. 중복 검사: 같은 토픽 발행자(또는 같은 이름 노드)가 둘 이상이면 DUPLICATE.
-//      와치독이 직접 띄운 유닛이 중복의 한쪽이면 그 유닛만 끈다 (systemctl stop <unit>).
-//      와치독이 띄운 게 아니면 보고만 한다. 남의 프로세스는 절대 죽이지 않는다.
-//   6. systemd에 WATCHDOG=1 핑, MCU에 UDP 하트비트
-//   7. 모든 상태 변화·행동·복구 시간을 events.csv 에 남긴다
-//
-// 와치독은 IPC 에 하나만 둔다. 원격 장비의 센서는 systemctl_cmd 를 SSH 로 지정해 그 장비의 systemd 를 호출한다.
+// 센서 드라이버가 죽으면 systemd 로 재시작시키는 노드. 센서 토픽은 구독 안 하고 DDS 그래프랑 /diagnostics 만 봄
 
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialized_message.hpp>
@@ -90,7 +73,7 @@ std::string expand_home(std::string path)
     return path;
 }
 
-// 셸을 거치지 않고 인자를 그대로 실행. 종료 코드 반환(항상 0 이상).
+// 셸 안 거치고 실행. 종료 코드 반환
 int run_command(std::vector<std::string> args)
 {
     std::vector<char *> argv;
@@ -101,7 +84,7 @@ int run_command(std::vector<std::string> args)
     pid_t pid = 0;
     const int err = posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ);
     if (err != 0)
-        return 200 + (err % 50);   // 실행 자체 실패
+        return 200 + (err % 50);   // spawn 실패
 
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
@@ -115,7 +98,7 @@ int run_command(std::vector<std::string> args)
     return 255;
 }
 
-// systemd Type=notify 용. NOTIFY_SOCKET 없으면 아무것도 안 함.
+// systemd Type=notify 용. NOTIFY_SOCKET 없으면 아무것도 안 함
 class SdNotify
 {
 public:
@@ -156,7 +139,7 @@ private:
     std::size_t len_ = 0;
 };
 
-// MCU 하트비트. DDS와 무관한 UDP 한 줄.
+// MCU 로 보내는 UDP 하트비트
 class UdpHeartbeat
 {
 public:
@@ -196,7 +179,7 @@ private:
     sockaddr_in addr_{};
 };
 
-// CSV 로그를 append 로 연다. 비어 있으면 헤더를 쓴다.
+// 비어 있으면 헤더부터 씀
 bool open_csv(std::ofstream &f, const std::string &path, const char *header)
 {
     f.open(path, std::ios::app);
@@ -207,7 +190,7 @@ bool open_csv(std::ofstream &f, const std::string &path, const char *header)
     return true;
 }
 
-// 파일이 max_bytes 를 넘으면 <path>.1 로 밀어내고(이전 .1 은 덮어씀) 새로 시작한다.
+// max_bytes 넘으면 .1 로 밀고 새로 시작
 void rotate_csv(std::ofstream &f, const std::string &path, const char *header, uint64_t max_bytes)
 {
     if (!f.is_open() || max_bytes == 0)
@@ -221,13 +204,13 @@ void rotate_csv(std::ofstream &f, const std::string &path, const char *header, u
 
 constexpr const char *EVENTS_HEADER = "wall,steady,sensor,event,fault,step,code,detail";
 
-// 진행 중인 복구 행동. result < 0 이면 아직 진행 중.
+// result < 0 이면 아직 진행 중
 struct Action
 {
     Step step;
     double started = 0.0;
     std::string describe;
-    bool duplicate_stop = false;   // 사다리가 아니라 "와치독이 띄운 중복 유닛 끄기"
+    bool duplicate_stop = false;   // 재시작 말고 중복 유닛 끄기
     std::shared_ptr<std::atomic<int>> result;
 };
 
@@ -239,27 +222,25 @@ struct Sensor
     std::string lifecycle_node;
     std::string unit;
     std::vector<std::string> power_cmd;
-    std::vector<std::string> systemctl_cmd;   // 비어 있으면 전역 systemctl_cmd 사용
-    std::vector<std::string> diag_names;      // /diagnostics 에서 이 센서로 볼 status 이름 조각
+    std::vector<std::string> systemctl_cmd;   // 비어 있으면 전역 값
+    std::vector<std::string> diag_names;      // /diagnostics 에서 찾을 status 이름 조각
 
-    // 복구 단위 키. 같은 유닛(같은 systemctl_cmd + unit)을 쓰는 센서는 같은 키를 갖는다.
-    // 라이다 4대가 한 런치에서 돌면 넷이 같은 키. 유닛이 없으면 센서 id.
+    // 복구 단위 키. 같은 유닛 쓰는 센서끼리 같은 값
     std::string domain;
 
     Health health;
     Ladder ladder;
-    GraphView graph;               // 마지막 틱에서 본 그래프 (진단 출력용)
+    GraphView graph;               // 마지막 틱에서 본 그래프
 
     rclcpp::Client<ChangeState>::SharedPtr lc_client;
 
     std::optional<Action> action;
 
-    // 이 유닛의 현재 인스턴스를 와치독이 띄웠는가 (service/power 행동 완료 후 true).
-    // 중복이 생겼을 때 "와치독이 띄운 것"만 끄기 위한 근거. 끄고 나면 false.
+    // 이 유닛을 와치독이 띄웠는지. 중복이 생기면 내가 띄운 것만 끄려고 둠
     bool started_by_us = false;
 
-    std::string state;             // 마지막으로 보고한 상태 문자열
-    std::string faults = "NONE";   // 지금 해당되는 고장 전부 ("A+B")
+    std::string state;
+    std::string faults = "NONE";   // "A+B" 꼴
     Fault fault = Fault::NONE;
     double fault_started = -1.0;   // 복구 시간 측정용
 
@@ -273,17 +254,16 @@ class Watchdog : public rclcpp::Node
 public:
     Watchdog() : Node("sensor_watchdog")
     {
-        // ---------------- 전역 설정
         dry_run_ = declare_parameter<bool>("dry_run", true);
 
-        // events.csv 저장 위치. "" 면 끔. (예전 이름 raw_log_dir 도 받는다)
+        // "" 면 끔. 예전 이름 raw_log_dir 도 받음
         log_dir_ = expand_home(declare_parameter<std::string>("log_dir", ""));
         if (log_dir_.empty())
             log_dir_ = expand_home(
                 declare_parameter<std::string>("raw_log_dir", "~/.local/state/sensor_watchdog"));
         else
             declare_parameter<std::string>("raw_log_dir", "");
-        // events.csv 크기 상한(MB). 넘으면 .1 백업 하나만 남기고 새로 시작. 0 이면 상한 없음.
+        // 크기 상한(MB). 0 이면 무제한
         {
             double mb = declare_parameter<double>("log_max_mb", -1.0);
             const double old = declare_parameter<double>("raw_log_max_mb", 20.0);
@@ -292,9 +272,7 @@ public:
             log_max_bytes_ = static_cast<uint64_t>(std::max(0.0, mb) * 1024.0 * 1024.0);
         }
 
-        // 안전 게이트: 이 토픽의 첫 정수 필드가 gate_ok_value 이면 복구 행동을 허용한다.
-        // 예) /vehicle/status/gear_status 의 기어 값이 P(파킹)일 때만.
-        // 센서 토픽이 아닌 작은 상태 토픽 하나를 구독한다. "" 면 구독하지 않는다 (기본).
+        // 게이트: 이 토픽 첫 정수 필드가 gate_ok_value 일 때만 재시작 허용
         gate_topic_ = declare_parameter<std::string>("gate_topic", "");
         gate_type_ = declare_parameter<std::string>("gate_type", "std_msgs/msg/Bool");
         {
@@ -332,18 +310,17 @@ public:
         base.grace_sec = declare_parameter<double>("startup_grace_sec", 10.0);
         base.hold_sec = declare_parameter<double>("fault_hold_sec", 2.0);
 
-        // 복구 행동을 하는 고장 종류. 여기 없는 고장은 기록과 /diagnostics 보고만 한다.
+        // 여기 없는 고장은 기록만 함
         act_on_faults_ = declare_parameter<std::vector<std::string>>(
             "act_on_faults",
             std::vector<std::string>{"NODE_NOT_VISIBLE", "NO_PUBLISHER", "DIAG_STALE"});
 
-        // 드라이버가 스스로 ERROR 라고 보고하는 경우. 주기 검사 같은 건 잠깐 튈 수 있어 더 오래 참는다.
+        // 드라이버가 직접 ERROR 를 보고하는 경우. 잠깐 튈 수 있어서 더 오래 기다림
         act_on_faults_slow_ = declare_parameter<std::vector<std::string>>(
             "act_on_faults_slow", std::vector<std::string>{"DIAG_ERROR"});
         slow_fault_hold_ = declare_parameter<double>("slow_fault_hold_sec", 5.0);
 
-        // 중복(DUPLICATE)이 이만큼 지속되면, 와치독이 띄운 유닛이면 끈다. 재시작 직후엔
-        // 옛 발행자가 디스커버리에서 빠지기까지 몇 초 동안 둘로 보이므로 짧게 잡지 않는다.
+        // 재시작 직후엔 옛 발행자가 잠깐 남아서 둘로 보이니까 짧게 잡으면 안 됨
         duplicate_hold_ = declare_parameter<double>("duplicate_hold_sec", 5.0);
 
         for (const auto *list : {&act_on_faults_, &act_on_faults_slow_}) {
@@ -393,7 +370,6 @@ public:
 
         heartbeat_ = std::make_unique<UdpHeartbeat>(hb_host, hb_port);
 
-        // ---------------- 센서
         const auto ids = declare_parameter<std::vector<std::string>>(
             "sensors", std::vector<std::string>{});
         if (ids.empty())
@@ -402,7 +378,7 @@ public:
         for (const auto &id : ids)
             add_sensor(id, base);
 
-        // ---------------- 드라이버 진단 구독 (diag_names 를 쓰는 센서가 하나라도 있을 때만)
+        // diag_names 쓰는 센서가 있을 때만 /diagnostics 구독
         bool any_diag = false;
         for (const auto &s : sensors_)
             any_diag = any_diag || !s->diag_names.empty();
@@ -412,7 +388,6 @@ public:
                 [this](DiagnosticArray::ConstSharedPtr arr) { on_diagnostics(*arr); });
         }
 
-        // ---------------- 안전 게이트
         if (!gate_topic_.empty()) {
             rclcpp::QoS gate_qos{rclcpp::KeepLast(10)};
             if (gate_reliable_) gate_qos.reliable(); else gate_qos.best_effort();
@@ -425,7 +400,7 @@ public:
                         rcl.buffer, rcl.buffer_length,
                         gate_prefix_, static_cast<std::size_t>(gate_field_bytes_));
                     if (!v)
-                        return;   // 파싱 실패는 "허용 아님"으로 남는다
+                        return;   // 파싱 실패하면 허용 안 함
 
                     const uint64_t mask = (gate_field_bytes_ == 8)
                         ? ~uint64_t(0)
@@ -451,7 +426,7 @@ public:
             log_dir_.empty() ? "off" : log_dir_.c_str(),
             any_diag ? "/diagnostics" : "(none)",
             gate_topic_.empty() ? "" : " + gate");
-        write_started_units();   // 새 인스턴스: 메모리(모두 false)와 파일을 맞춘다
+        write_started_units();   // 새로 떴으니 파일도 비움
     }
 
 private:
@@ -480,7 +455,7 @@ private:
             throw std::runtime_error(id + ": max_publishers must be >= 1");
         c.max_publishers = static_cast<std::size_t>(max_pub);
 
-        // 이 센서에서 실제로 가능한 칸만 남긴다
+        // 이 센서에서 가능한 칸만 남김
         Policy p = base;
         const auto lifecycle_node = param<std::string>(id, "lifecycle_node", "");
         const auto unit = param<std::string>(id, "unit", "");
@@ -504,8 +479,6 @@ private:
         s->power_cmd = power_cmd;
         s->diag_names = diag_names;
 
-        // 센서별 재시작 명령 앞부분. 원격 장비의 유닛이면
-        // ["ssh", "-o", "BatchMode=yes", "orin", "systemctl", "--user"] 처럼 준다.
         s->systemctl_cmd = param<std::vector<std::string>>(
             id, "systemctl_cmd", std::vector<std::string>{});
 
@@ -546,8 +519,7 @@ private:
         sensors_.push_back(std::move(s));
     }
 
-    // 드라이버가 낸 /diagnostics. 센서마다 diag_names 조각이 이름에 들어 있는 status 를 모아
-    // 가장 나쁜 level 을 그 센서의 보고로 삼는다. 와치독 자신의 출력은 건너뛴다.
+    // 센서마다 diag_names 가 이름에 들어간 status 중 제일 나쁜 level 을 씀. 와치독 자신의 출력은 건너뜀
     void on_diagnostics(const DiagnosticArray &arr)
     {
         const double t = steady_seconds();
@@ -579,8 +551,6 @@ private:
         }
     }
 
-    // ---------------- 복구 행동
-
     void spawn_async(std::vector<std::string> args, std::shared_ptr<std::atomic<int>> result)
     {
         std::thread([args = std::move(args), result] {
@@ -599,7 +569,7 @@ private:
         auto deact = std::make_shared<ChangeState::Request>();
         deact->transition.id = Transition::TRANSITION_DEACTIVATE;
 
-        // deactivate 결과는 무시한다(이미 inactive일 수 있음). activate 결과만 본다.
+        // deactivate 는 이미 inactive 일 수 있어서 결과 무시
         client->async_send_request(deact,
             [client, result](rclcpp::Client<ChangeState>::SharedFuture) {
                 auto act = std::make_shared<ChangeState::Request>();
@@ -663,9 +633,7 @@ private:
         event(s, "action_start", to_string(a.step), -1, a.describe);
     }
 
-    // 와치독이 띄운 유닛 목록을 <log_dir>/started_units 에 적는다. 한 줄에 "유닛<TAB>systemctl 명령 앞부분".
-    // watchdog_off.sh --all 이 이 파일을 읽어 와치독이 띄운 유닛만 끈다. 비면 파일을 지운다.
-    // 메모리의 started_by_us 와 항상 같게 유지한다 (새 인스턴스가 뜨면 비운다).
+    // 와치독이 띄운 유닛 목록을 started_units 파일에 적음 (watchdog_off.sh --all 이 읽음)
     void write_started_units()
     {
         if (started_units_path_.empty())
@@ -699,8 +667,7 @@ private:
         std::rename(tmp.c_str(), started_units_path_.c_str());
     }
 
-    // 와치독이 띄운 유닛이 중복의 한쪽일 때 그 유닛만 끈다. systemd 는 그 유닛이 띄운 프로세스만
-    // 알고 있으므로(cgroup) 사람이 터미널에서 따로 띄운 쪽은 건드리지 않는다.
+    // 와치독이 띄운 유닛이 중복이면 그 유닛만 끔. 따로 띄운 쪽은 systemd 가 몰라서 안 건드림
     void start_duplicate_stop(Sensor &s, double t)
     {
         Action a;
@@ -715,7 +682,7 @@ private:
         spawn_async(cmd, a.result);
         s.action = a;
 
-        // 이 유닛은 이제 와치독이 띄운 인스턴스가 아니다 (형제도 같은 유닛)
+        // 이제 와치독이 띄운 게 아님
         s.started_by_us = false;
         for (Sensor *o : siblings(s))
             o->started_by_us = false;
@@ -726,7 +693,7 @@ private:
         event(s, "duplicate_stop", "service", -1, a.describe);
     }
 
-    // 같은 복구 단위(유닛)를 공유하는 다른 센서들
+    // 같은 유닛 쓰는 다른 센서들
     std::vector<Sensor *> siblings(const Sensor &s)
     {
         std::vector<Sensor *> out;
@@ -736,7 +703,6 @@ private:
         return out;
     }
 
-    // 같은 유닛에서 이미 행동이 진행 중인가
     bool domain_acting(const Sensor &s)
     {
         for (Sensor *o : siblings(s))
@@ -745,8 +711,7 @@ private:
         return false;
     }
 
-    // 유닛이 재시작되면 그 유닛의 다른 센서도 함께 끊기고 다시 올라온다.
-    // 그 센서들의 관측을 비우고 유예·쿨다운을 준다. 사다리 시도 횟수는 올리지 않는다.
+    // 유닛 재시작하면 같은 유닛 센서도 같이 끊기니까 유예를 줌. 시도 횟수는 안 올림
     void grace_siblings(Sensor &s, double t, const char *why)
     {
         for (Sensor *o : siblings(s)) {
@@ -755,8 +720,6 @@ private:
             event(*o, "sibling_grace", "", -1, std::string(why) + " by " + s.id);
         }
     }
-
-    // ---------------- 주기 검사
 
     void tick()
     {
@@ -771,8 +734,7 @@ private:
         const bool gate_ok =
             gate_topic_.empty() || (gate_value_ && t - gate_rx_ <= gate_timeout_);
 
-        // 공통 원인은 센서 수가 아니라 복구 단위(유닛) 수로 센다.
-        // 한 런치의 라이다 4대가 같이 죽은 것은 그 유닛 하나의 고장이다.
+        // 공통 원인은 센서 수 말고 유닛 수로 셈
         std::vector<std::pair<std::string, double>> domains;
         for (const auto &s : sensors_)
             domains.emplace_back(s->domain, s->ladder.bad_since());
@@ -784,11 +746,10 @@ private:
         for (auto &entry : sensors_) {
             Sensor &s = *entry;
 
-            // 진행 중인 행동 마무리
             if (s.action) {
                 int r = s.action->result->load();
                 if (r < 0 && t - s.action->started > action_timeout_ + 5.0)
-                    r = 124;   // 응답 없음
+                    r = 124;   // 타임아웃
 
                 if (r < 0) {
                     report(s, s.action->duplicate_stop ? "STOPPING_DUPLICATE" : "ACTING", s.fault);
@@ -805,11 +766,11 @@ private:
                 s.action.reset();
                 s.health.reset(t);
                 if (was_stop) {
-                    s.ladder.defer(t);              // 사다리 시도 횟수는 올리지 않는다
+                    s.ladder.defer(t);
                 } else {
                     s.ladder.on_action_finished(t);
                     if (done_step != Step::LIFECYCLE) {
-                        // 이 유닛의 지금 인스턴스는 와치독이 띄운 것이다 (형제도 같은 유닛)
+                        // 이제 와치독이 띄운 유닛
                         s.started_by_us = true;
                         for (Sensor *o : siblings(s))
                             o->started_by_us = true;
@@ -820,7 +781,6 @@ private:
                     grace_siblings(s, t, was_stop ? "duplicate_stop_done" : "action_done");
             }
 
-            // 구독 없이 디스커버리 정보만 묻는다. 데이터 경로에는 아무 영향이 없다.
             GraphView g;
             g.node_checked = !s.node_name.empty();
             g.node_count = g.node_checked
@@ -839,15 +799,14 @@ private:
                 const bool h = in(act_on_faults_, f);
                 const bool sl = in(act_on_faults_slow_, f);
                 if ((h || sl) && !hard && !slow)
-                    fault = f;            // 첫 행동 대상 고장을 대표로
+                    fault = f;
                 hard = hard || h;
                 slow = slow || sl;
             }
             s.faults = join_faults(faults);
             const bool duplicate = has_fault(faults, Fault::DUPLICATE);
 
-            // 확실한 고장은 fault_hold_sec, 드라이버 자체 보고(ERROR)는 slow_fault_hold_sec,
-            // 행동 대상이 아닌 중복은 duplicate_hold_sec 만큼 참는다
+            // 고장 종류마다 기다리는 시간이 다름
             const double hold = hard ? s.ladder.policy().hold_sec
                               : slow ? slow_fault_hold_
                               : duplicate_hold_;
@@ -874,13 +833,11 @@ private:
 
             const bool actionable = hard || slow;
 
-            // 중복만 있고(재시작 대상 고장은 없음) duplicate_hold_sec 가 지났으면.
-            // 재시작 쿨다운(COOLDOWN)은 재시작 반복을 막는 장치라 "내가 띄운 중복 끄기"에는 적용하지 않는다.
+            // 중복만 있을 때. 쿨다운은 재시작용이라 여기엔 적용 안 함
             const bool dup_due = duplicate && !actionable &&
                                  (v == Verdict::ACT || v == Verdict::COOLDOWN);
 
             if (dup_due) {
-                // 그 유닛을 와치독이 띄웠으면 와치독이 띄운 쪽을 끈다. 아니면 보고만.
                 if (s.started_by_us && !s.unit.empty() && !domain_acting(s)) {
                     if (dry_run_) {
                         state = "DRY_RUN_WOULD_stop_duplicate";
@@ -890,7 +847,7 @@ private:
                         state = "STOPPING_DUPLICATE";
                     }
                 } else {
-                    state = "DUPLICATE_NOT_OURS";   // 와치독이 띄운 게 아니라 손대지 않는다
+                    state = "DUPLICATE_NOT_OURS";   // 내가 띄운 게 아니라 손 안 댐
                 }
             }
             else if (v == Verdict::ACT && !actionable) {
@@ -902,7 +859,7 @@ private:
                     s.ladder.bad_since() >= 0.0 &&
                     t - s.ladder.bad_since() >= gate_bypass_after_;
 
-                // 같은 유닛을 다른 센서가 이미 재시작 중이면 중복 재시작하지 않고 기다린다.
+                // 같은 유닛 이미 재시작 중이면 기다림
                 const bool shared_acting =
                     s.ladder.current() != Step::LIFECYCLE && domain_acting(s);
 
@@ -941,7 +898,7 @@ private:
         }
     }
 
-    // 상태가 바뀔 때만 로그와 이벤트를 남긴다
+    // 상태 바뀔 때만 로그 남김
     void report(Sensor &s, const std::string &state, Fault fault)
     {
         if (state == s.state && fault == s.fault)
@@ -987,7 +944,6 @@ private:
             st.name = std::string(get_name()) + ": " + s.id;
             st.hardware_id = s.topic;
 
-            // 플래너 기준: 지금 이 센서를 써도 되나
             if (s.state == "HEALTHY")      st.level = DiagnosticStatus::OK;
             else if (s.state == "GRACE")   st.level = DiagnosticStatus::WARN;
             else                           st.level = DiagnosticStatus::ERROR;
@@ -1049,12 +1005,11 @@ private:
         diag_pub_->publish(arr);
     }
 
-    // ---------------- 멤버
     bool dry_run_ = true;
     std::string log_dir_;
     uint64_t log_max_bytes_ = 0;
     std::string events_path_;
-    std::string started_units_path_;   // 와치독이 띄운 유닛 목록 (watchdog_off.sh --all 이 읽음)
+    std::string started_units_path_;   // watchdog_off.sh --all 이 읽음
     std::string gate_topic_;
     std::string gate_type_;
     Prefix gate_prefix_ = Prefix::NONE;

@@ -1,10 +1,5 @@
 #pragma once
-// ROS 2 직렬화 메시지(CDR)에서 header.stamp만 읽는다.
-// 전제: 메시지의 첫 필드가 std_msgs/Header 이어야 한다.
-// sensor_msgs의 PointCloud2, Image, CompressedImage, NavSatFix, Imu 모두 해당.
-//
-// CDR 인캡슐레이션 4바이트: [0]=0x00, [1]=0x00(BE) 또는 0x01(LE), [2..3]=옵션
-// 그 뒤 int32 sec, uint32 nanosec, string frame_id 순서.
+// 직렬화된 메시지(CDR)에서 필요한 필드만 읽음. 앞 4바이트는 인캡슐레이션이고 [1] 이 0x01 이면 LE
 
 #include <cstddef>
 #include <cstdint>
@@ -42,20 +37,12 @@ inline std::optional<Stamp> read_header_stamp(const uint8_t *data, std::size_t s
     return s;
 }
 
-}  // namespace sensor_watchdog
-
-namespace sensor_watchdog
-{
-
-// 게이트 메시지에서 첫 정수 필드 앞에 무엇이 오는가.
-//   NONE   : 바로 정수 (std_msgs/Bool, UInt8 등)
-//   STAMP  : builtin_interfaces/Time stamp 뒤 정수 (autoware_vehicle_msgs/GearReport 등)
-//   HEADER : std_msgs/Header 뒤 정수 (stamp + frame_id 문자열)
+// 게이트 메시지에서 정수 필드 앞에 오는 것
 enum class Prefix
 {
-    NONE,
-    STAMP,
-    HEADER
+    NONE,     // 바로 정수 (std_msgs/Bool)
+    STAMP,    // Time stamp 뒤 (GearReport)
+    HEADER    // std_msgs/Header 뒤
 };
 
 inline bool parse_prefix(const std::string &name, Prefix &out)
@@ -66,10 +53,7 @@ inline bool parse_prefix(const std::string &name, Prefix &out)
     return false;
 }
 
-// 메시지의 첫 정수 필드를 읽는다. 앞의 prefix(없음/stamp/Header)는 건너뛴다.
-// 게이트 토픽(기어 상태 등)을 타입 의존 없이 읽기 위한 용도.
-//   bytes: 필드 크기. bool/int8/uint8=1, int16=2, int32=4, int64=8
-// CDR 규칙: 기본형은 본문 시작(인캡슐레이션 4바이트 뒤) 기준으로 자기 크기에 맞춰 정렬된다.
+// prefix 건너뛰고 첫 정수 필드를 읽음. bytes 는 필드 크기(1,2,4,8)
 inline std::optional<uint64_t> read_first_int(
     const uint8_t *data, std::size_t size, Prefix prefix, std::size_t bytes)
 {
@@ -100,7 +84,7 @@ inline std::optional<uint64_t> read_first_int(
         off += 4 + *len;
     }
 
-    // 필드 크기에 맞춰 정렬
+    // 정렬
     if (off % bytes != 0)
         off += bytes - (off % bytes);
 
@@ -115,7 +99,7 @@ inline std::optional<uint64_t> read_first_int(
     return v;
 }
 
-// 이전 인터페이스 호환: has_header=true 는 HEADER, false 는 NONE.
+// 예전 인터페이스 호환
 inline std::optional<uint64_t> read_first_int(
     const uint8_t *data, std::size_t size, bool has_header, std::size_t bytes)
 {

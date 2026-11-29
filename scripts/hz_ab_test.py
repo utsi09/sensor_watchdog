@@ -1,29 +1,16 @@
 #!/usr/bin/env python3
-"""와치독(또는 아무 구독자)이 하나 더 붙으면 토픽 Hz 가 떨어지는지 A/B 로 잰다.
+"""구독자가 하나 더 붙으면 토픽 Hz 가 떨어지는지 A/B 로 재는 스크립트
 
-세 역할을 한 파일에 담았다. 터미널 세 개(또는 두 개)에서 각각 띄운다.
+  pub   : 라이다 크기 PointCloud2 를 지정 Hz 로 발행. publish() 걸린 시간 출력
+  sub   : 인지 노드 역할. 수신 Hz, 간격, 빠진 메시지 수 출력
+  extra : 와치독 대신 붙이는 구독자
 
-  [1] 발행자  : 라이다 크기의 PointCloud2 를 지정 Hz 로 발행하고, publish() 호출이
-               얼마나 걸렸는지(막힘 여부) p50/p99/max 를 찍는다.
-  [2] 소비자  : 인지 노드 역할. 수신 Hz, 수신 간격 p99, 빠진 메시지 수를 찍는다.
-  [3] 와치독  : 실제 watchdog_node 를 띄우거나, 이 스크립트의 extra 모드로
-               같은 QoS 의 구독자 하나를 더 붙인다.
+A: pub + sub 만 / B: pub + sub + extra 로 각각 돌려서 sub 의 Hz 와 lost 를 비교
+--reliable 을 주면 느린 구독자가 발행자를 막는 경우도 볼 수 있음
 
-실험 순서 (각 60초, --duration 으로 조절):
-  A. [1]+[2] 만 띄우고 결과 기록
-  B. [1]+[2]+[3] 띄우고 결과 기록
-  C. (선택) --reliable 로 A, B 반복  ← "느린 구독자가 발행자를 막는" 경우 재현
-
-읽는 법:
-  - 소비자 Hz 와 빠진 메시지가 A, B 에서 같으면 와치독은 토픽 Hz 를 떨어뜨리지 않은 것.
-  - 발행자 publish() p99 가 B 에서 크게 늘면 발행자가 막힌 것(RELIABLE 에서만 기대됨).
-  - 다른 장비(Orin→IPC)라면 소비자와 와치독을 IPC 에, 발행자를 Orin 에 둔다.
-
-예:
   python3 hz_ab_test.py pub   --topic /ab/points --hz 10 --bytes 2000000
   python3 hz_ab_test.py sub   --topic /ab/points --hz 10
-  python3 hz_ab_test.py extra --topic /ab/points            # 와치독 대역
-  python3 hz_ab_test.py pub --reliable ... / sub --reliable ...   # RELIABLE 실험
+  python3 hz_ab_test.py extra --topic /ab/points
 """
 import argparse
 import statistics

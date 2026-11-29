@@ -1,24 +1,17 @@
 #!/usr/bin/env python3
-"""로스백에서 "센서 토픽 끊김"과 "/diagnostics 보고"를 시간순으로 대조한다.
+"""로스백에서 센서 토픽 끊김과 /diagnostics 보고를 시간순으로 대조하는 스크립트
+드라이버 diag 가 실제 끊김을 잡는지 보고 diag_names 를 채울지 정하려고 만듦
 
-질문: 와치독이 무거운 센서 토픽 대신 /diagnostics 만 봤어도 같은 고장을 잡았을까?
-
-사용 (ROS 2 Humble 이 source 된 셸에서):
   python3 bag_diag_check.py <bag_dir> \
       --topic /sensing/lidar/top/pointcloud_raw --timeout 1.0 \
       --topic /sensing/camera/front/image_raw   --timeout 1.0 \
       [--diag-timeout 3.0] [--keyword lidar --keyword camera]
 
-출력:
-  1. 백에 있는 /diagnostics 이름 목록과 level 분포 (어떤 드라이버가 diag 를 내는지)
-  2. 센서 토픽별 끊김 구간 (수신 간격 > timeout)
-  3. 각 끊김마다, 관련 diag 이름이 ERROR 로 바뀌거나 보고가 끊긴 시각과 지연(초)
+출력
+  1. 백에 있는 /diagnostics 이름과 level 분포
+  2. 토픽별 끊김 구간
+  3. 끊김마다 diag 가 ERROR 로 바뀌거나 보고가 끊긴 시각, 지연
   4. 토픽은 정상인데 diag 만 ERROR 였던 구간 (오탐 후보)
-
-판정 기준:
-  - 끊김마다 "잡힘" 이고 지연이 fault_hold_sec 안이면 diag 모드로 충분하다.
-  - /diagnostics 자체가 백에 없거나 센서 관련 이름이 없으면, 드라이버에 diagnostic_updater 를
-    붙이기 전까지 diag 모드는 쓸 수 없다 (그 센서는 topic 모드 유지).
 """
 import argparse
 import os

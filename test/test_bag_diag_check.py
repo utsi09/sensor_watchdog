@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""scripts/bag_diag_check.py 판정 로직을 ROS 없이 가짜 백으로 검증한다.
+"""bag_diag_check.py 테스트. ROS 모듈을 가짜로 바꿔 끼워서 ROS 없이 돌아감
 
-실행:  python3 test/test_bag_diag_check.py
-ROS 모듈(rosbag2_py, rclpy, diagnostic_msgs)을 가짜로 바꿔 끼운 뒤 main() 을 호출하고
-출력 문자열을 확인한다. 각 시나리오는 "이렇게 되어야 한다"를 먼저 적고 확인한다.
+python3 test/test_bag_diag_check.py
 """
 import contextlib
 import io

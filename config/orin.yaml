@@ -1,7 +1,5 @@
-# Orin 쪽 설정: Orin 에 와치독을 직접 올리는 경우에만 쓴다. (IPC 에서 SSH 로 재시작하는 기본 구성에서는 불필요)
-# 실행: ros2 run sensor_watchdog watchdog_node --ros-args -r __node:=watchdog_orin --params-file orin.yaml
-#
-# 센서 토픽은 구독하지 않는다. 발행자 유무(count_publishers), 노드 유무(node_name), 드라이버 /diagnostics 만 본다.
+# Orin 에 와치독을 따로 올릴 때만 씀 (기본 구성에서는 필요 없음)
+# ros2 run sensor_watchdog watchdog_node --ros-args -r __node:=watchdog_orin --params-file orin.yaml
 
 /**:
   ros__parameters:
@@ -10,8 +8,7 @@
     log_dir: "~/.local/state/sensor_watchdog"
     log_max_mb: 20.0
 
-    # 안전 게이트: 기어가 P(22)일 때만 복구 행동을 허용한다. ipc.yaml 과 같은 토픽.
-    # 테스트 중이라 꺼 둔다(""). 켜려면 /vehicle/status/gear_status (Orin 이 IPC 와 같은 ROS_DOMAIN_ID 여야 보임).
+    # 게이트 설정은 ipc.yaml 과 같음. 테스트 중이라 꺼 둠
     gate_topic: ""
     gate_type: autoware_vehicle_msgs/msg/GearReport
     gate_prefix: stamp          # none | stamp | header
@@ -21,7 +18,7 @@
     gate_timeout_sec: 1.0
     gate_bypass_after_sec: -1.0
 
-    # 센서가 하나뿐이라 공통 원인 판정은 사실상 비활성(2개 이상 필요)
+    # 센서가 하나라 공통 원인 판정은 사실상 안 걸림
     common_cause_min: 2
     common_cause_window_sec: 3.0
 
@@ -47,10 +44,10 @@
 
     camera:
       topic: /CHANGE_ME_CAMERA_TOPIC
-      node_name: ""                 # ros2 node list 로 확인해 채우면 노드 사라짐도 잡는다
+      node_name: ""
       lifecycle_node: ""
       unit: cam.service
       # power_cmd: ["/home/USER/.local/bin/power_cycle.sh"]
-      # diag_names: ["camera"]      # 카메라 드라이버가 /diagnostics 를 내면 그 이름 조각 (빈 리스트 [] 는 쓰지 말 것)
+      # diag_names: ["camera"]      # 드라이버가 diag 를 내면 이름 조각 ([] 금지)
       diag_timeout_sec: 3.0
       diag_error_level: 2

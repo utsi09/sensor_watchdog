@@ -4,8 +4,8 @@ ROS 2 Humble 용 센서 감시 노드입니다.
 라이다, GPS, 카메라 드라이버가 죽으면 systemd 로 재시작하고, 센서 상태를 `/diagnostics` 로 발행합니다.
 
 센서 토픽은 구독하지 않습니다. 실차에서 구독자가 하나 더 붙으면 라이다 발행 주기가 떨어지는 문제가 있어서, DDS 그래프(발행자/노드 유무)와 드라이버의 `/diagnostics` 만 봅니다.
-![overview](docs/overview.png)
 
+![overview](docs/overview.png)
 
 ## 바로 쓰기
 

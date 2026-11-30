@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: health logic
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -I include test/test_health.cpp -o test_health
+          ./test_health
+      - name: bag diag check
+        run: python3 test/test_bag_diag_check.py
+
+  humble:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/sensor_watchdog
+      - name: deps
+        run: |
+          apt-get update
+          rosdep update
+          rosdep install --from-paths src --ignore-src -y
+      - name: build
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --packages-select sensor_watchdog
+      - name: test
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon test --packages-select sensor_watchdog
+          colcon test-result --verbose

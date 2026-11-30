@@ -26,7 +26,6 @@ install(TARGETS watchdog_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config systemd DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/power_cycle.sh.example DESTINATION lib/${PROJECT_NAME})
 
-# ROS 없이 도는 판정 로직 테스트
 if(BUILD_TESTING)
   add_executable(test_health test/test_health.cpp)
   target_compile_features(test_health PUBLIC cxx_std_17)

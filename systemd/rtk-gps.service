@@ -1,6 +1,4 @@
-# ~/.config/systemd/user/rtk-gps.service  (IPC)
 [Unit]
-# 죽으면 다시 띄움. 5분에 3번까지 (StartLimit 은 [Unit] 에 있어야 먹힘)
 StartLimitIntervalSec=300
 StartLimitBurst=3
 Description=RTK GPS driver launch

@@ -1,5 +1,4 @@
 #pragma once
-// 직렬화된 메시지(CDR)에서 필요한 필드만 읽음. 앞 4바이트는 인캡슐레이션이고 [1] 이 0x01 이면 LE
 
 #include <cstddef>
 #include <cstdint>
@@ -37,12 +36,11 @@ inline std::optional<Stamp> read_header_stamp(const uint8_t *data, std::size_t s
     return s;
 }
 
-// 게이트 메시지에서 정수 필드 앞에 오는 것
 enum class Prefix
 {
-    NONE,     // 바로 정수 (std_msgs/Bool)
-    STAMP,    // Time stamp 뒤 (GearReport)
-    HEADER    // std_msgs/Header 뒤
+    NONE,
+    STAMP,
+    HEADER
 };
 
 inline bool parse_prefix(const std::string &name, Prefix &out)
@@ -53,7 +51,6 @@ inline bool parse_prefix(const std::string &name, Prefix &out)
     return false;
 }
 
-// prefix 건너뛰고 첫 정수 필드를 읽음. bytes 는 필드 크기(1,2,4,8)
 inline std::optional<uint64_t> read_first_int(
     const uint8_t *data, std::size_t size, Prefix prefix, std::size_t bytes)
 {
@@ -63,7 +60,7 @@ inline std::optional<uint64_t> read_first_int(
         return std::nullopt;
 
     const bool little = (data[1] == 0x01);
-    std::size_t off = 0;   // 본문 기준 오프셋
+    std::size_t off = 0;
 
     const auto u32_at = [&](std::size_t o) -> std::optional<uint32_t> {
         if (4 + o + 4 > size) return std::nullopt;
@@ -76,15 +73,14 @@ inline std::optional<uint64_t> read_first_int(
     };
 
     if (prefix == Prefix::STAMP || prefix == Prefix::HEADER)
-        off = 8;                               // sec(4) + nanosec(4)
+        off = 8;
 
     if (prefix == Prefix::HEADER) {
-        const auto len = u32_at(off);          // frame_id 길이(널 포함)
+        const auto len = u32_at(off);
         if (!len) return std::nullopt;
         off += 4 + *len;
     }
 
-    // 정렬
     if (off % bytes != 0)
         off += bytes - (off % bytes);
 
@@ -99,11 +95,10 @@ inline std::optional<uint64_t> read_first_int(
     return v;
 }
 
-// 예전 인터페이스 호환
 inline std::optional<uint64_t> read_first_int(
     const uint8_t *data, std::size_t size, bool has_header, std::size_t bytes)
 {
     return read_first_int(data, size, has_header ? Prefix::HEADER : Prefix::NONE, bytes);
 }
 
-}  // namespace sensor_watchdog
+}

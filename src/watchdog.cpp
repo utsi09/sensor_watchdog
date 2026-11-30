@@ -1,5 +1,3 @@
-// 센서 드라이버가 죽으면 systemd 로 재시작시키는 노드. 센서 토픽은 구독 안 하고 DDS 그래프랑 /diagnostics 만 봄
-
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialized_message.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
@@ -73,7 +71,6 @@ std::string expand_home(std::string path)
     return path;
 }
 
-// 셸 안 거치고 실행. 종료 코드 반환
 int run_command(std::vector<std::string> args)
 {
     std::vector<char *> argv;
@@ -84,7 +81,7 @@ int run_command(std::vector<std::string> args)
     pid_t pid = 0;
     const int err = posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ);
     if (err != 0)
-        return 200 + (err % 50);   // spawn 실패
+        return 200 + (err % 50);
 
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
@@ -98,7 +95,6 @@ int run_command(std::vector<std::string> args)
     return 255;
 }
 
-// systemd Type=notify 용. NOTIFY_SOCKET 없으면 아무것도 안 함
 class SdNotify
 {
 public:
@@ -139,7 +135,6 @@ private:
     std::size_t len_ = 0;
 };
 
-// MCU 로 보내는 UDP 하트비트
 class UdpHeartbeat
 {
 public:
@@ -179,7 +174,6 @@ private:
     sockaddr_in addr_{};
 };
 
-// 비어 있으면 헤더부터 씀
 bool open_csv(std::ofstream &f, const std::string &path, const char *header)
 {
     f.open(path, std::ios::app);
@@ -190,7 +184,6 @@ bool open_csv(std::ofstream &f, const std::string &path, const char *header)
     return true;
 }
 
-// max_bytes 넘으면 .1 로 밀고 새로 시작
 void rotate_csv(std::ofstream &f, const std::string &path, const char *header, uint64_t max_bytes)
 {
     if (!f.is_open() || max_bytes == 0)
@@ -204,13 +197,12 @@ void rotate_csv(std::ofstream &f, const std::string &path, const char *header, u
 
 constexpr const char *EVENTS_HEADER = "wall,steady,sensor,event,fault,step,code,detail";
 
-// result < 0 이면 아직 진행 중
 struct Action
 {
     Step step;
     double started = 0.0;
     std::string describe;
-    bool duplicate_stop = false;   // 재시작 말고 중복 유닛 끄기
+    bool duplicate_stop = false;
     std::shared_ptr<std::atomic<int>> result;
 };
 
@@ -222,32 +214,30 @@ struct Sensor
     std::string lifecycle_node;
     std::string unit;
     std::vector<std::string> power_cmd;
-    std::vector<std::string> systemctl_cmd;   // 비어 있으면 전역 값
-    std::vector<std::string> diag_names;      // /diagnostics 에서 찾을 status 이름 조각
+    std::vector<std::string> systemctl_cmd;
+    std::vector<std::string> diag_names;
 
-    // 복구 단위 키. 같은 유닛 쓰는 센서끼리 같은 값
     std::string domain;
 
     Health health;
     Ladder ladder;
-    GraphView graph;               // 마지막 틱에서 본 그래프
+    GraphView graph;
 
     rclcpp::Client<ChangeState>::SharedPtr lc_client;
 
     std::optional<Action> action;
 
-    // 이 유닛을 와치독이 띄웠는지. 중복이 생기면 내가 띄운 것만 끄려고 둠
     bool started_by_us = false;
 
     std::string state;
-    std::string faults = "NONE";   // "A+B" 꼴
+    std::string faults = "NONE";
     Fault fault = Fault::NONE;
-    double fault_started = -1.0;   // 복구 시간 측정용
+    double fault_started = -1.0;
 
     Sensor(SensorConfig c, Policy p) : health(std::move(c)), ladder(std::move(p)) {}
 };
 
-}  // namespace
+}
 
 class Watchdog : public rclcpp::Node
 {
@@ -256,14 +246,12 @@ public:
     {
         dry_run_ = declare_parameter<bool>("dry_run", true);
 
-        // "" 면 끔. 예전 이름 raw_log_dir 도 받음
         log_dir_ = expand_home(declare_parameter<std::string>("log_dir", ""));
         if (log_dir_.empty())
             log_dir_ = expand_home(
                 declare_parameter<std::string>("raw_log_dir", "~/.local/state/sensor_watchdog"));
         else
             declare_parameter<std::string>("raw_log_dir", "");
-        // 크기 상한(MB). 0 이면 무제한
         {
             double mb = declare_parameter<double>("log_max_mb", -1.0);
             const double old = declare_parameter<double>("raw_log_max_mb", 20.0);
@@ -272,7 +260,6 @@ public:
             log_max_bytes_ = static_cast<uint64_t>(std::max(0.0, mb) * 1024.0 * 1024.0);
         }
 
-        // 게이트: 이 토픽 첫 정수 필드가 gate_ok_value 일 때만 재시작 허용
         gate_topic_ = declare_parameter<std::string>("gate_topic", "");
         gate_type_ = declare_parameter<std::string>("gate_type", "std_msgs/msg/Bool");
         {
@@ -310,17 +297,14 @@ public:
         base.grace_sec = declare_parameter<double>("startup_grace_sec", 10.0);
         base.hold_sec = declare_parameter<double>("fault_hold_sec", 2.0);
 
-        // 여기 없는 고장은 기록만 함
         act_on_faults_ = declare_parameter<std::vector<std::string>>(
             "act_on_faults",
             std::vector<std::string>{"NODE_NOT_VISIBLE", "NO_PUBLISHER", "DIAG_STALE"});
 
-        // 드라이버가 직접 ERROR 를 보고하는 경우. 잠깐 튈 수 있어서 더 오래 기다림
         act_on_faults_slow_ = declare_parameter<std::vector<std::string>>(
             "act_on_faults_slow", std::vector<std::string>{"DIAG_ERROR"});
         slow_fault_hold_ = declare_parameter<double>("slow_fault_hold_sec", 5.0);
 
-        // 재시작 직후엔 옛 발행자가 잠깐 남아서 둘로 보이니까 짧게 잡으면 안 됨
         duplicate_hold_ = declare_parameter<double>("duplicate_hold_sec", 5.0);
 
         for (const auto *list : {&act_on_faults_, &act_on_faults_slow_}) {
@@ -378,7 +362,6 @@ public:
         for (const auto &id : ids)
             add_sensor(id, base);
 
-        // diag_names 쓰는 센서가 있을 때만 /diagnostics 구독
         bool any_diag = false;
         for (const auto &s : sensors_)
             any_diag = any_diag || !s->diag_names.empty();
@@ -400,7 +383,7 @@ public:
                         rcl.buffer, rcl.buffer_length,
                         gate_prefix_, static_cast<std::size_t>(gate_field_bytes_));
                     if (!v)
-                        return;   // 파싱 실패하면 허용 안 함
+                        return;
 
                     const uint64_t mask = (gate_field_bytes_ == 8)
                         ? ~uint64_t(0)
@@ -426,7 +409,7 @@ public:
             log_dir_.empty() ? "off" : log_dir_.c_str(),
             any_diag ? "/diagnostics" : "(none)",
             gate_topic_.empty() ? "" : " + gate");
-        write_started_units();   // 새로 떴으니 파일도 비움
+        write_started_units();
     }
 
 private:
@@ -455,7 +438,6 @@ private:
             throw std::runtime_error(id + ": max_publishers must be >= 1");
         c.max_publishers = static_cast<std::size_t>(max_pub);
 
-        // 이 센서에서 가능한 칸만 남김
         Policy p = base;
         const auto lifecycle_node = param<std::string>(id, "lifecycle_node", "");
         const auto unit = param<std::string>(id, "unit", "");
@@ -519,7 +501,6 @@ private:
         sensors_.push_back(std::move(s));
     }
 
-    // 센서마다 diag_names 가 이름에 들어간 status 중 제일 나쁜 level 을 씀. 와치독 자신의 출력은 건너뜀
     void on_diagnostics(const DiagnosticArray &arr)
     {
         const double t = steady_seconds();
@@ -562,14 +543,13 @@ private:
     {
         auto client = s.lc_client;
         if (!client || !client->service_is_ready()) {
-            result->store(2);   // lifecycle 서비스 없음
+            result->store(2);
             return;
         }
 
         auto deact = std::make_shared<ChangeState::Request>();
         deact->transition.id = Transition::TRANSITION_DEACTIVATE;
 
-        // deactivate 는 이미 inactive 일 수 있어서 결과 무시
         client->async_send_request(deact,
             [client, result](rclcpp::Client<ChangeState>::SharedFuture) {
                 auto act = std::make_shared<ChangeState::Request>();
@@ -633,7 +613,6 @@ private:
         event(s, "action_start", to_string(a.step), -1, a.describe);
     }
 
-    // 와치독이 띄운 유닛 목록을 started_units 파일에 적음 (watchdog_off.sh --all 이 읽음)
     void write_started_units()
     {
         if (started_units_path_.empty())
@@ -667,7 +646,6 @@ private:
         std::rename(tmp.c_str(), started_units_path_.c_str());
     }
 
-    // 와치독이 띄운 유닛이 중복이면 그 유닛만 끔. 따로 띄운 쪽은 systemd 가 몰라서 안 건드림
     void start_duplicate_stop(Sensor &s, double t)
     {
         Action a;
@@ -682,7 +660,6 @@ private:
         spawn_async(cmd, a.result);
         s.action = a;
 
-        // 이제 와치독이 띄운 게 아님
         s.started_by_us = false;
         for (Sensor *o : siblings(s))
             o->started_by_us = false;
@@ -693,7 +670,6 @@ private:
         event(s, "duplicate_stop", "service", -1, a.describe);
     }
 
-    // 같은 유닛 쓰는 다른 센서들
     std::vector<Sensor *> siblings(const Sensor &s)
     {
         std::vector<Sensor *> out;
@@ -711,7 +687,6 @@ private:
         return false;
     }
 
-    // 유닛 재시작하면 같은 유닛 센서도 같이 끊기니까 유예를 줌. 시도 횟수는 안 올림
     void grace_siblings(Sensor &s, double t, const char *why)
     {
         for (Sensor *o : siblings(s)) {
@@ -734,7 +709,6 @@ private:
         const bool gate_ok =
             gate_topic_.empty() || (gate_value_ && t - gate_rx_ <= gate_timeout_);
 
-        // 공통 원인은 센서 수 말고 유닛 수로 셈
         std::vector<std::pair<std::string, double>> domains;
         for (const auto &s : sensors_)
             domains.emplace_back(s->domain, s->ladder.bad_since());
@@ -749,7 +723,7 @@ private:
             if (s.action) {
                 int r = s.action->result->load();
                 if (r < 0 && t - s.action->started > action_timeout_ + 5.0)
-                    r = 124;   // 타임아웃
+                    r = 124;
 
                 if (r < 0) {
                     report(s, s.action->duplicate_stop ? "STOPPING_DUPLICATE" : "ACTING", s.fault);
@@ -770,7 +744,6 @@ private:
                 } else {
                     s.ladder.on_action_finished(t);
                     if (done_step != Step::LIFECYCLE) {
-                        // 이제 와치독이 띄운 유닛
                         s.started_by_us = true;
                         for (Sensor *o : siblings(s))
                             o->started_by_us = true;
@@ -806,7 +779,6 @@ private:
             s.faults = join_faults(faults);
             const bool duplicate = has_fault(faults, Fault::DUPLICATE);
 
-            // 고장 종류마다 기다리는 시간이 다름
             const double hold = hard ? s.ladder.policy().hold_sec
                               : slow ? slow_fault_hold_
                               : duplicate_hold_;
@@ -833,7 +805,6 @@ private:
 
             const bool actionable = hard || slow;
 
-            // 중복만 있을 때. 쿨다운은 재시작용이라 여기엔 적용 안 함
             const bool dup_due = duplicate && !actionable &&
                                  (v == Verdict::ACT || v == Verdict::COOLDOWN);
 
@@ -847,7 +818,7 @@ private:
                         state = "STOPPING_DUPLICATE";
                     }
                 } else {
-                    state = "DUPLICATE_NOT_OURS";   // 내가 띄운 게 아니라 손 안 댐
+                    state = "DUPLICATE_NOT_OURS";
                 }
             }
             else if (v == Verdict::ACT && !actionable) {
@@ -859,7 +830,6 @@ private:
                     s.ladder.bad_since() >= 0.0 &&
                     t - s.ladder.bad_since() >= gate_bypass_after_;
 
-                // 같은 유닛 이미 재시작 중이면 기다림
                 const bool shared_acting =
                     s.ladder.current() != Step::LIFECYCLE && domain_acting(s);
 
@@ -898,7 +868,6 @@ private:
         }
     }
 
-    // 상태 바뀔 때만 로그 남김
     void report(Sensor &s, const std::string &state, Fault fault)
     {
         if (state == s.state && fault == s.fault)
@@ -1009,7 +978,7 @@ private:
     std::string log_dir_;
     uint64_t log_max_bytes_ = 0;
     std::string events_path_;
-    std::string started_units_path_;   // watchdog_off.sh --all 이 읽음
+    std::string started_units_path_;
     std::string gate_topic_;
     std::string gate_type_;
     Prefix gate_prefix_ = Prefix::NONE;

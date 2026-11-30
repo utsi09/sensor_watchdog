@@ -1,81 +1,52 @@
-# IPC 용 설정. 실차 bag(bag1512) 기준으로 토픽/유닛 맞춤
-#
-# 센서 토픽은 구독 안 함. 아래 세 가지만 봄
-#   1) 토픽에 발행자가 있는지
-#   2) 노드가 그래프에 있는지          (node_name 채운 센서만)
-#   3) 드라이버 /diagnostics 가 정상인지  (diag_names 채운 센서만)
-# rslidar, GPS 드라이버는 diag 를 안 내서 지금은 1, 2 만 봄
-# 그래서 발행자는 살아 있는데 데이터만 멈추는 건 못 잡음
-
 /**:
   ros__parameters:
     use_sim_time: false
 
-    # true 면 판정/기록만 하고 재시작은 안 함
     dry_run: false
 
-    # events.csv 위치. "" 면 끔
     log_dir: "~/.local/state/sensor_watchdog"
-    # 크기 상한(MB). 넘으면 .1 백업 하나 남기고 새로 시작
     log_max_mb: 20.0
 
-    # 게이트: 기어가 P 일 때만 재시작 허용
-    # GearReport = { Time stamp; uint8 report }  (PARK=22, DRIVE=2)
-    # 테스트 중이라 꺼 둠. 켜려면 gate_topic 을 /vehicle/status/gear_status 로
     gate_topic: ""
     gate_type: autoware_vehicle_msgs/msg/GearReport
-    gate_prefix: stamp          # none | stamp | header
+    gate_prefix: stamp
     gate_field_bytes: 1
-    gate_ok_value: 22           # PARK
+    gate_ok_value: 22
     gate_reliable: true
     gate_timeout_sec: 1.0
-    # 양수면 고장이 그만큼 지속될 때 게이트 무시하고 재시작
     gate_bypass_after_sec: -1.0
 
-    # 공통 원인: 유닛 2개(lidar, rtk-gps)가 3초 안에 같이 죽으면 재시작 안 함
-    # 카메라 추가하면 3으로
     common_cause_min: 2
     common_cause_window_sec: 3.0
 
     action_timeout_sec: 30.0
 
-    # 시스템 유닛이면 ["sudo", "-n", "systemctl"]
     systemctl_cmd: ["systemctl", "--user"]
 
-    # MCU 하트비트. "" 면 끔
     heartbeat_host: ""
     heartbeat_port: 5005
 
-    # 실차에서 lidar.service 재시작 후 발행자 다시 뜨는 데 23초 걸림. 그래서 30
     startup_grace_sec: 30.0
-    # 고장이 이만큼 지속돼야 재시작 (디스커버리가 잠깐 흔들리는 건 거름)
     fault_hold_sec: 2.0
 
     act_on_faults: ["NODE_NOT_VISIBLE", "NO_PUBLISHER", "DIAG_STALE"]
-    # 이쪽은 slow_fault_hold_sec 만큼 지속돼야 재시작
     act_on_faults_slow: ["DIAG_ERROR"]
     slow_fault_hold_sec: 5.0
     cooldown_sec: 30.0
     attempts_per_step: 2
     healthy_reset_sec: 600.0
 
-    # 센서에 설정된 칸만 남음 (lifecycle_node / unit / power_cmd)
     ladder: ["lifecycle", "service"]
 
     sensors: ["front_m1p", "rear_m1p", "left_bp", "right_bp", "gps"]
 
-    # 라이다 4대 (M1P x2, Bpearl x2). 한 런치(lidar.service)에서 도는 걸로 가정
-    # 런치가 따로면 unit 을 나눠 적으면 됨
-    # node_name 은 ros2 node list 로 확인해서 채우면 노드 사라짐/중복도 잡음
     front_m1p:
       topic: /front_m1p/rslidar_points
       node_name: ""
       lifecycle_node: ""
       unit: lidar.service
-      # power_cmd: ["/home/USER/.local/bin/power_cycle.sh"]   # 안 쓰면 줄 자체를 지울 것 ([] 금지)
-      # diag_names: ["..."]         # 드라이버가 diag 를 내면 이름 조각. 이것도 [] 금지
       diag_timeout_sec: 3.0
-      diag_error_level: 2          # 1 WARN / 2 ERROR / 3 STALE 부터 고장
+      diag_error_level: 2
 
     rear_m1p:
       topic: /rear_m1p/rslidar_points
@@ -101,24 +72,19 @@
       diag_timeout_sec: 3.0
       diag_error_level: 2
 
-    # RTK GPS. diag 내는 드라이버면 diag_names 채울 것
-    #   ros2 topic echo /diagnostics --field status | grep name
     gps:
       topic: /fix
       node_name: ""
       lifecycle_node: ""
       unit: rtk-gps.service
-      # diag_names: ["gps"]
       diag_timeout_sec: 3.0
       diag_error_level: 2
 
-    # 카메라 (Orin). 토픽 확인하고 sensors 에 "camera" 추가
     camera:
       topic: /CHANGE_ME_CAMERA_TOPIC
       node_name: ""
       lifecycle_node: ""
       unit: cam.service
-      # SSH 로 Orin 의 systemd 호출. "orin" 은 ~/.ssh/config 의 Host 별칭
       systemctl_cmd: ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "orin", "systemctl", "--user"]
       diag_timeout_sec: 3.0
       diag_error_level: 2

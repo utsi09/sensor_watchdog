@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# 와치독 켜기: watchdog_on.sh [설정.yaml] [--live]
-# systemd 유닛이 있으면 그걸 켜고, 없으면 직접 백그라운드로 띄움
-# --live : dry_run 을 false 로 덮어써서 실제 재시작까지 함
 set -euo pipefail
 
 STATE_DIR="$HOME/.local/state/sensor_watchdog"
@@ -22,7 +19,6 @@ done
 
 mkdir -p "$STATE_DIR"
 
-# systemd 유닛이 있으면 그걸 씀
 if systemctl --user cat "$UNIT" >/dev/null 2>&1; then
     if [ -n "$CONFIG" ] || [ "$LIVE" = 1 ]; then
         echo "systemd 유닛으로 켭니다. 설정/--live 인자는 유닛 환경(CONFIG, 설정 파일의 dry_run)을 따르므로 무시됩니다." >&2
@@ -33,7 +29,6 @@ if systemctl --user cat "$UNIT" >/dev/null 2>&1; then
     exit 0
 fi
 
-# 없으면 직접 띄움
 if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
     echo "이미 켜져 있습니다 (pid $(cat "$PID_FILE")). 끄려면 scripts/watchdog_off.sh" >&2
     exit 0
@@ -48,7 +43,6 @@ if ! command -v ros2 >/dev/null 2>&1; then
 fi
 BIN="$(ros2 pkg prefix sensor_watchdog 2>/dev/null || true)/lib/sensor_watchdog/watchdog_node"
 if [ ! -x "$BIN" ]; then
-    # source 안 돼 있으면 이 스크립트가 있는 워크스페이스의 install 을 찾음
     WS="$(cd "$HERE/../.." && pwd)"
     [ -f "$WS/install/setup.bash" ] && source "$WS/install/setup.bash"
     BIN="$(ros2 pkg prefix sensor_watchdog 2>/dev/null || true)/lib/sensor_watchdog/watchdog_node"

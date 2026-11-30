@@ -1,4 +1,3 @@
-# README 맨 위 그림(docs/overview.png)을 만드는 스크립트.  python3 docs/overview.py
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -35,17 +34,14 @@ def arrow(p0, p1, color="#374151", lw=2.2, label=None, lx=0, ly=0, fs=10.5, ls="
 ax.text(65, 83.5, "sensor_watchdog 한눈에 보기 — 센서 토픽은 구독하지 않고, 드라이버가 죽으면 껐다 켠다", ha="center", va="center",
         fontsize=17, fontweight="bold")
 
-# ---------- 1. 센서 ----------
 box(3, 58, 48, 20, C_SENSOR, E_SENSOR)
 ax.text(27, 76.2, "① 센서 드라이버  (각각 systemd 가 켜 둔 프로그램)", ha="center", va="top", fontsize=13, fontweight="bold", color=E_SENSOR)
 box(5.5, 60, 14, 12, "white", E_SENSOR, title="라이다 4대", body="앞·뒤 M1P\n좌·우 Bpearl\n초당 10번\nlidar.service", tfs=12, bfs=9.5)
 box(21, 60, 13, 12, "white", E_SENSOR, title="GPS", body="/fix\n초당 20번\n\nrtk-gps.service", tfs=12, bfs=9.5)
 box(35.5, 60, 13, 12, "white", E_SENSOR, title="카메라", body="Jetson Orin\n(SSH로 관리)\n\ncam.service", tfs=12, bfs=9.5, ls="--")
 
-# 기어 토픽
 box(3, 44, 20, 9.5, "white", "#6b7280", title="차량 기어 상태", body="/vehicle/status/gear_status\n(테스트 중이라 지금은 안 봄)", tfs=11.5, bfs=9, ls="--")
 
-# ---------- 2. 와치독 ----------
 box(56, 18, 46, 60, C_WD, E_WD)
 ax.text(79, 76.2, "② 와치독  (sensor_watchdog 노드 1개, IPC에서 실행)", ha="center", va="top", fontsize=13, fontweight="bold", color=E_WD)
 
@@ -67,32 +63,25 @@ for i, (t, b) in enumerate(steps):
         arrow((79, y - h), (79, y - h - 1.6), color=E_WD, lw=2)
     y = y - h - 1.6
 
-# ---------- 3. systemd ----------
 box(3, 3, 99, 9.5, C_SYS, E_SYS)
 ax.text(52.5, 10.8, "③ systemd  —  리눅스에 원래 들어 있는 \"프로그램 관리인\"", ha="center", va="top", fontsize=13, fontweight="bold", color=E_SYS)
 ax.text(52.5, 5.6, "센서 드라이버를 켜고 · 죽으면 다시 켜고 · 와치독이 부탁하면 껐다 켠다.   와치독 자신도 여기서 관리된다.",
         ha="center", va="center", fontsize=10.5)
 
-# ---------- 4. 출력 ----------
 box(106, 48, 22, 30, C_OUT, E_OUT)
 ax.text(117, 76.2, "④ 밖으로 알림", ha="center", va="top", fontsize=13, fontweight="bold", color=E_OUT)
 box(108, 62, 18, 11, "white", E_OUT, title="/diagnostics", body="센서마다\n정상 / 고장 / 복구중\nrqt 에서 바로 보임", tfs=11.5, bfs=9)
 box(108, 50, 18, 10.5, "white", E_OUT, title="events.csv", body="상태가 바뀔 때마다 한 줄\n언제 왜 재시작했는지", tfs=11.5, bfs=9)
 
-# ---------- 화살표 ----------
 arrow((51, 68), (56, 68), color=E_SENSOR, lw=2.6, ls=":", label="데이터는 안 받음. 발행자 수·노드 목록만 물음", lx=13, ly=3.5, fs=9.5)
 arrow((23, 48.8), (59, 42.5), color="#6b7280", lw=1.8, label="P단 확인 (꺼 둠)", lx=-6, ly=1.5, fs=9.5, conn="arc3,rad=0.15")
 arrow((99, 40), (108, 55.5), color=E_OUT, lw=2.2, conn="arc3,rad=-0.25")
 arrow((99, 66), (108, 67.5), color=E_OUT, lw=2.2, label="상태 보고", ly=2, fs=9.5)
-# 와치독 -> systemd : 재시작 요청
 arrow((79, 26.2), (79, 12.5), color=E_SYS, lw=2.6, label="\"lidar 껐다 켜줘\"  (systemctl --user restart lidar)", lx=0, ly=0, fs=10)
-# systemd -> 센서 : 재시작
 arrow((27, 12.5), (27, 58), color=E_SYS, lw=2.6, label="센서 프로그램을 껐다 켬", lx=0, ly=-14, fs=10, ls="--")
-# 와치독 <-> systemd 하트비트
 arrow((96, 18), (96, 12.5), color=E_SYS, lw=1.6, ls=":")
 ax.text(103.5, 14.5, "와치독: \"나 살아있어\" (0.2초마다)\n5초간 소식 없으면 systemd 가\n와치독을 다시 띄움", fontsize=8.5, ha="left", va="center", color=E_SYS)
 
-# ---------- 예시 ----------
 box(106, 20, 22, 25, C_NOTE, "#9ca3af")
 ax.text(117, 43.2, "예: 앞 라이다가 멈추면", ha="center", va="top", fontsize=12, fontweight="bold")
 ax.text(108, 38.5,

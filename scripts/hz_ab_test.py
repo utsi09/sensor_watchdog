@@ -17,13 +17,11 @@ import statistics
 import sys
 import time
 
-
 def pct(xs, p):
     if not xs:
         return float("nan")
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(len(xs) * p))]
-
 
 def qos_of(args):
     from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
@@ -31,7 +29,6 @@ def qos_of(args):
         depth=args.depth,
         history=HistoryPolicy.KEEP_LAST,
         reliability=ReliabilityPolicy.RELIABLE if args.reliable else ReliabilityPolicy.BEST_EFFORT)
-
 
 def make_cloud(nbytes, seq):
     from sensor_msgs.msg import PointCloud2, PointField
@@ -45,10 +42,8 @@ def make_cloud(nbytes, seq):
     msg.fields = [PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1)
                   for i, n in enumerate(("x", "y", "z", "i"))]
     msg.data = bytes(msg.row_step)
-    # 첫 4바이트에 순번을 넣어 소비자가 빠진 메시지를 센다
     msg.data = seq.to_bytes(4, "little") + msg.data[4:]
     return msg
-
 
 def run_pub(args):
     import rclpy
@@ -80,14 +75,13 @@ def run_pub(args):
         if sleep > 0:
             time.sleep(sleep)
         rclpy.spin_once(node, timeout_sec=0)
-    actual_hz = (seq - 1) / max((last_pub or 0) - (first_pub or 0), 1e-9)   # 소비자와 같은 방식(첫~마지막 간격)
+    actual_hz = (seq - 1) / max((last_pub or 0) - (first_pub or 0), 1e-9)
     print(f"[pub] sent={seq} 실제 {actual_hz:.2f} Hz (목표 {args.hz}; 소비자 Hz 는 이 값과 비교) "
           f"publish() ms: p50={pct(lat, .5):.3f} "
           f"p99={pct(lat, .99):.3f} max={max(lat):.3f}  "
           f"(> {period * 1e3 / 2:.0f} ms 면 발행 주기를 잡아먹는 수준)")
     node.destroy_node()
     rclpy.shutdown()
-
 
 def run_sub(args, label):
     import rclpy
@@ -123,7 +117,6 @@ def run_sub(args, label):
           f"간격 ms: p50={pct(gaps, .5) * 1e3:.1f} p99={pct(gaps, .99) * 1e3:.1f} "
           f"max={max(gaps) * 1e3:.1f} jitter(sd)={statistics.pstdev(gaps) * 1e3:.1f}")
 
-
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -144,7 +137,6 @@ def main():
         run_pub(args)
     else:
         run_sub(args, "sub" if args.role == "sub" else "extra")
-
 
 if __name__ == "__main__":
     main()

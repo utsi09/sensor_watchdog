@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""로스백에서 센서 토픽 끊김과 /diagnostics 보고를 시간순으로 대조하는 스크립트
-드라이버 diag 가 실제 끊김을 잡는지 보고 diag_names 를 채울지 정하려고 만듦
-
-  python3 bag_diag_check.py <bag_dir> \
-      --topic /sensing/lidar/top/pointcloud_raw --timeout 1.0 \
-      --topic /sensing/camera/front/image_raw   --timeout 1.0 \
-      [--diag-timeout 3.0] [--keyword lidar --keyword camera]
-
-출력
-  1. 백에 있는 /diagnostics 이름과 level 분포
-  2. 토픽별 끊김 구간
-  3. 끊김마다 diag 가 ERROR 로 바뀌거나 보고가 끊긴 시각, 지연
-  4. 토픽은 정상인데 diag 만 ERROR 였던 구간 (오탐 후보)
-"""
 import argparse
 import os
 import struct
@@ -21,9 +7,7 @@ from collections import defaultdict
 
 LEVEL = {0: "OK", 1: "WARN", 2: "ERROR", 3: "STALE"}
 
-
 def import_ros():
-    """인자 파싱 뒤에 임포트해서 --help 는 ROS 없이도 뜨게 한다."""
     try:
         from rosbag2_py import SequentialReader, StorageOptions, ConverterOptions
         from rclpy.serialization import deserialize_message
@@ -32,18 +16,14 @@ def import_ros():
         sys.exit(f"ROS 2 환경이 필요합니다 (source /opt/ros/humble/setup.bash): {e}")
     return SequentialReader, StorageOptions, ConverterOptions, deserialize_message, DiagnosticArray
 
-
 def cdr_header_stamp(buf):
-    """직렬화 바이트에서 header.stamp 만 읽는다 (cdr_header.hpp 와 같은 규칙)."""
     if len(buf) < 12 or buf[0] != 0 or buf[1] > 1:
         return None
     fmt = "<iI" if buf[1] == 1 else ">iI"
     sec, nsec = struct.unpack_from(fmt, buf, 4)
     return sec + nsec * 1e-9
 
-
 def storage_hint(path):
-    """metadata.yaml 의 storage_identifier (mcap/sqlite3). 없으면 None."""
     meta = os.path.join(path, "metadata.yaml")
     try:
         with open(meta, encoding="utf-8") as f:
@@ -54,10 +34,7 @@ def storage_hint(path):
         pass
     return None
 
-
 def open_bag(path, SequentialReader, StorageOptions, ConverterOptions):
-    # metadata 가 말해 주는 저장 형식을 먼저 연다. 엉뚱한 플러그인부터 시도하면
-    # rosbag2 가 "file is not a database" 같은 ERROR 를 찍어서 헷갈린다.
     hint = storage_hint(path)
     order = [hint] + [s for s in ("sqlite3", "mcap") if s != hint] if hint else ["sqlite3", "mcap"]
     for storage in order:
@@ -70,9 +47,7 @@ def open_bag(path, SequentialReader, StorageOptions, ConverterOptions):
             pass
     sys.exit(f"백을 열 수 없음: {path}")
 
-
 def gaps_of(times, timeout, bag_end):
-    """수신 간격이 timeout 을 넘는 구간 [(start, end, gap_sec)]"""
     out = []
     for a, b in zip(times, times[1:]):
         if b - a > timeout:
@@ -81,14 +56,12 @@ def gaps_of(times, timeout, bag_end):
         out.append((times[-1], bag_end, bag_end - times[-1]))
     return out
 
-
 def level_int(level):
     return int.from_bytes(level, "little") if isinstance(level, bytes) else int(level)
 
-
 def main():
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")   # Windows 콘솔에서 한글 깨짐 방지
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("bag")
     ap.add_argument("--topic", action="append", default=[],
@@ -117,9 +90,9 @@ def main():
         print(f"[결론] 백에 {args.diag_topic} 가 없습니다. diag 모드로 잡혔는지 확인 불가.\n"
               f"       다음 기록부터 'ros2 bag record {args.diag_topic}' 를 포함하세요.")
 
-    rx = defaultdict(list)          # topic -> [bag_time]
-    stamp_rx = defaultdict(list)    # topic -> [(bag_time, header_stamp)]
-    diag = defaultdict(list)        # name -> [(bag_time, level, message)]
+    rx = defaultdict(list)
+    stamp_rx = defaultdict(list)
+    diag = defaultdict(list)
     t0 = None
     t_end = None
 
@@ -144,7 +117,6 @@ def main():
     def rel(x):
         return f"{x - t0:8.2f}s"
 
-    # 1. diag 이름 목록
     print("\n=== 1. /diagnostics 이름 (개수, level 분포) ===")
     if not diag:
         print("  (없음)")
@@ -154,7 +126,6 @@ def main():
             hist[LEVEL.get(lv, str(lv))] += 1
         print(f"  {name}  n={len(rows)}  {dict(hist)}")
 
-    # 2. 센서 끊김
     print("\n=== 2. 센서 토픽 끊김 (수신 간격 > timeout) ===")
     all_gaps = {}
     for topic in args.topic:
@@ -168,7 +139,6 @@ def main():
         print(f"  {topic}: n={len(times)} 평균 {hz:.1f} Hz, 끊김 {len(g)}회")
         for a, b, d in g:
             print(f"     {rel(a)} ~ {rel(b)}  ({d:.2f}s)")
-        # stamp 가 멈춘 경우(프로세스는 살아서 같은 메시지를 반복 발행)
         pairs = zip(stamp_rx[topic], stamp_rx[topic][1:])
         stuck = sum(1 for (_, s1), (_, s2) in pairs if s2 <= s1)
         if stuck:
@@ -179,7 +149,6 @@ def main():
         kws = args.keyword or [p for p in topic.strip("/").split("/") if len(p) > 2]
         return [n for n in diag if any(k.lower() in n.lower() for k in kws)]
 
-    # 3. 끊김 <-> diag 대조
     print("\n=== 3. 끊김마다 diag 로 잡혔는지 ===")
     for topic, g in all_gaps.items():
         names = related_names(topic)
@@ -189,9 +158,7 @@ def main():
             caught = []
             for n in names:
                 rows = diag[n]
-                # (a) ERROR 전환
                 err = next((t for t, lv, _ in rows if t >= a and lv >= 2), None)
-                # (b) 보고 자체가 끊김
                 stale = None
                 prev = None
                 for t, _, _ in rows:
@@ -214,7 +181,6 @@ def main():
             for c in caught:
                 print(f"        - {c}")
 
-    # 4. 오탐 후보
     print("\n=== 4. 토픽은 정상인데 diag 가 ERROR 였던 구간 (오탐 후보) ===")
     any_fp = False
     for topic, g in all_gaps.items():
@@ -228,7 +194,6 @@ def main():
                     break
     if not any_fp:
         print("  (없음)")
-
 
 if __name__ == "__main__":
     main()

@@ -1,6 +1,4 @@
 #pragma once
-// 판정 로직. ROS 안 써서 test/test_health.cpp 로 따로 테스트 가능
-// 센서 토픽을 구독 안 해서, 발행자는 살아 있는데 데이터만 멈춘 건 드라이버 diag 가 없으면 못 잡음
 
 #include <algorithm>
 #include <cstddef>
@@ -16,21 +14,21 @@ struct SensorConfig
 {
     std::string id;
 
-    std::size_t max_publishers = 1;   // 넘으면 DUPLICATE
+    std::size_t max_publishers = 1;
 
-    bool diag_checked = false;        // diag_names 설정 여부
-    double diag_timeout_sec = 3.0;    // 넘으면 DIAG_STALE
-    int diag_error_level = 2;         // 이 level 이상이면 DIAG_ERROR
+    bool diag_checked = false;
+    double diag_timeout_sec = 3.0;
+    int diag_error_level = 2;
 };
 
 enum class Fault
 {
     NONE,
-    NODE_NOT_VISIBLE,   // 노드가 그래프에 없음
-    NO_PUBLISHER,       // 발행자 없음
-    DIAG_STALE,         // diag 보고가 끊김
-    DIAG_ERROR,         // diag 가 ERROR
-    DUPLICATE           // 발행자나 노드가 둘 이상
+    NODE_NOT_VISIBLE,
+    NO_PUBLISHER,
+    DIAG_STALE,
+    DIAG_ERROR,
+    DUPLICATE
 };
 
 inline const char *to_string(Fault f)
@@ -48,7 +46,6 @@ inline const char *to_string(Fault f)
 
 constexpr Fault LAST_FAULT = Fault::DUPLICATE;
 
-// "A+B+C" 꼴로 합침
 inline std::string join_faults(const std::vector<Fault> &faults)
 {
     if (faults.empty())
@@ -64,12 +61,11 @@ inline bool has_fault(const std::vector<Fault> &faults, Fault f)
     return std::find(faults.begin(), faults.end(), f) != faults.end();
 }
 
-// 노드 쪽에서 채워서 넘겨줌
 struct GraphView
 {
     bool node_checked = false;
-    std::size_t node_count = 1;  // 0 = 없음, 2 이상 = 중복
-    std::size_t publishers = 1;  // count_publishers(topic)
+    std::size_t node_count = 1;
+    std::size_t publishers = 1;
 
     bool node_visible() const { return !node_checked || node_count > 0; }
 };
@@ -81,7 +77,6 @@ public:
 
     const SensorConfig &config() const { return cfg_; }
 
-    // 재시작 직후 초기화. diag 는 방금 본 걸로 쳐서 바로 STALE 이 안 되게 함
     void reset(double now)
     {
         last_diag_ = now;
@@ -90,7 +85,6 @@ public:
         received_ = false;
     }
 
-    // level 은 관련 status 중 제일 나쁜 값
     void on_diag(double now, int level, std::string message)
     {
         last_diag_ = now;
@@ -100,7 +94,6 @@ public:
         ++count_;
     }
 
-    // 해당되는 고장 전부 반환. 노드/발행자가 없으면 그 고장 하나만
     std::vector<Fault> diagnose_all(double now, const GraphView &g) const
     {
         if (!g.node_visible())
@@ -146,12 +139,11 @@ private:
     uint64_t count_ = 0;
 };
 
-// 복구 단계. 가벼운 것부터
 enum class Step
 {
-    LIFECYCLE,   // deactivate -> activate
-    SERVICE,     // systemctl restart
-    POWER        // 전원 리셋 스크립트
+    LIFECYCLE,
+    SERVICE,
+    POWER
 };
 
 inline const char *to_string(Step s)
@@ -174,22 +166,22 @@ inline bool parse_step(const std::string &name, Step &out)
 
 struct Policy
 {
-    double grace_sec = 10.0;          // 시작/재시작 직후 유예
-    double hold_sec = 1.0;            // 고장이 이만큼 지속돼야 행동
-    double cooldown_sec = 30.0;       // 다음 행동까지 최소 간격
+    double grace_sec = 10.0;
+    double hold_sec = 1.0;
+    double cooldown_sec = 30.0;
     int attempts_per_step = 2;
-    double healthy_reset_sec = 600.0; // 이만큼 정상이면 처음으로
-    std::vector<Step> ladder;         // 비어 있으면 감시만
+    double healthy_reset_sec = 600.0;
+    std::vector<Step> ladder;
 };
 
 enum class Verdict
 {
     GRACE,
     HEALTHY,
-    HOLDING,    // hold_sec 아직 안 지남
-    COOLDOWN,   // 직전 행동 후 대기
-    ACT,        // 지금 실행할 차례
-    EXHAUSTED   // 다 해봤는데 안 됨
+    HOLDING,
+    COOLDOWN,
+    ACT,
+    EXHAUSTED
 };
 
 inline const char *to_string(Verdict v)
@@ -219,7 +211,6 @@ public:
         return evaluate(now, fault, policy_.hold_sec);
     }
 
-    // 고장 종류마다 hold 를 다르게 줄 수 있음
     Verdict evaluate(double now, Fault fault, double hold_sec)
     {
         if (now < grace_until_)
@@ -263,7 +254,7 @@ public:
     bool exhausted() const { return exhausted_; }
     double bad_since() const { return bad_since_; }
 
-    void on_action_started(double /*now*/)
+    void on_action_started(double  )
     {
         ++attempts_;
         ++total_;
@@ -271,7 +262,6 @@ public:
         healthy_since_ = -1.0;
     }
 
-    // 같은 유닛의 다른 센서가 재시작했을 때. 시도 횟수는 안 올림
     void defer(double now)
     {
         grace_until_ = now + policy_.grace_sec;
@@ -308,7 +298,6 @@ private:
     bool exhausted_ = false;
 };
 
-// window 초 안에 min_count 개 이상 같이 죽었으면 true (센서 탓 아님)
 inline bool common_cause(std::vector<double> bad_since, int min_count, double window)
 {
     bad_since.erase(
@@ -329,7 +318,6 @@ inline bool common_cause(std::vector<double> bad_since, int min_count, double wi
     return false;
 }
 
-// 유닛 기준 공통 원인 판정. 유닛마다 가장 최근 고장 시각 하나만 씀
 inline bool common_cause_by_domain(
     const std::vector<std::pair<std::string, double>> &domains, int min_count, double window)
 {
@@ -351,4 +339,4 @@ inline bool common_cause_by_domain(
     return common_cause(bad_since, min_count, window);
 }
 
-}  // namespace sensor_watchdog
+}

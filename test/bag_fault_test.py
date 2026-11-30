@@ -39,8 +39,8 @@ PKG = os.path.dirname(HERE)
 ALL_SCENARIOS = ["healthy", "vanish", "node_gone", "flap", "stall_blind",
                  "diag_error", "diag_stale", "diag_warn",
                  "recover", "all_lidars", "duplicate", "duplicate_foreign", "hz_impact"]
-RELAY_NODE = "fault_relay"          # node_gone 시나리오에서 와치독이 감시할 노드 이름
-FAKE_DIAG_PREFIX = "fake_driver: "  # 가짜 드라이버 diag 의 status 이름 앞부분
+RELAY_NODE = "fault_relay"
+FAKE_DIAG_PREFIX = "fake_driver: "
 
 FAKE_SYSTEMCTL = r"""#!/usr/bin/env bash
 # 테스트용 가짜 systemctl. 호출을 기록하고, restart 면 중계기에 "다시 띄워라" 표시를 남긴다.
@@ -50,27 +50,21 @@ if [ "$1" = "stop" ]; then touch "$FAKE_FLAGDIR/stopped_$2"; fi
 exit 0
 """
 
-
 def load_config(path):
     import yaml
     with open(path, encoding="utf-8") as f:
         doc = yaml.safe_load(f)
     key = next(iter(doc))
     p = doc[key]["ros__parameters"]
-    # 설정 파일 키가 /** (아무 노드) 면 테스트용 이름을 하나 정해 쓴다
     node_name = "watchdog_ipc" if ("*" in key or key.startswith("/")) else key
     return node_name, p
-
 
 def fmt_t(t):
     return f"{t:+7.1f}s"
 
-
-# --------------------------------------------------------------------------- 중계기 + 진단 수신
 class Harness:
     """하나의 시나리오를 띄우고, 상태 변화를 모으고, 끝에 판정한다."""
 
-    # 중계기 동작: None=중계 없음, vanish=발행자 제거, stall=데이터만 멈춤, flap=잠깐 제거
     MODES = {"healthy": None, "vanish": "vanish", "node_gone": "node_gone", "flap": "flap",
              "stall_blind": "stall", "diag_error": None, "diag_stale": None, "diag_warn": None,
              "recover": "vanish", "all_lidars": "vanish",
@@ -91,21 +85,20 @@ class Harness:
         self.mode = self.MODES[scenario]
         self.use_fake = scenario in ("recover", "all_lidars", "duplicate", "duplicate_foreign") or args.mode == "fake"
         self.tmp = tempfile.mkdtemp(prefix=f"wdbag_{scenario}_")
-        self.events = []            # (t, sensor, state, faults). 판정 전에 t0 기준 상대시각으로 바꾼다
+        self.events = []
         self.last_state = {}
-        self.last_kv = {}           # sensor -> 마지막 진단 값
-        self.t0 = None              # 첫 센서 메시지 수신 시각 (monotonic). 타임라인의 0초
-        self.t_start = None         # 재생 시작 시각 (t0 를 못 잡았을 때 대신 씀)
+        self.last_kv = {}
+        self.t0 = None
+        self.t_start = None
         self.count = {}
         self.pubs = {}
         self.types = {}
-        self.extra_pubs = {}        # duplicate 시나리오: 같은 토픽의 두 번째 발행자
+        self.extra_pubs = {}
         self.flap_done = set()
         self.lock = threading.Lock()
         self.fail = []
         self.notes = []
 
-    # ---- 프로세스
     def node_cmd(self):
         binpath = self.args.node_bin
         if not binpath:
@@ -115,8 +108,8 @@ class Harness:
         cmd = [binpath, "--ros-args", "-r", f"__node:={self.node_name}",
                "--params-file", self.args.config,
                "-p", f"log_dir:={self.tmp}", "-p", 'heartbeat_host:=""',
-               "-p", 'gate_topic:=""',        # 게이트는 백 재생에선 항상 허용 (빈 문자열은 "" 로 줘야 파싱됨)
-               "-p", f"startup_grace_sec:={self.args.grace}"]   # 실차 설정(30초)과 무관하게 테스트는 짧은 유예로
+               "-p", 'gate_topic:=""',
+               "-p", f"startup_grace_sec:={self.args.grace}"]
         if self.mode == "node_gone":
             cmd += ["-p", f"{self.fault_sensor}.node_name:=/{RELAY_NODE}"]
         if self.scenario in self.DIAG_SCENARIOS:
@@ -140,7 +133,6 @@ class Harness:
             cmd += ["--remap", *remaps]
         return cmd
 
-    # ---- 고장 주입 (중계기)
     def elapsed(self):
         return time.monotonic() - self.t0 if self.t0 else -1.0
 
@@ -151,9 +143,9 @@ class Harness:
         if el < self.args.at:
             return False
         if self.mode == "flap":
-            return el < self.args.at + 0.5          # 0.5초만 사라졌다 돌아온다
+            return el < self.args.at + 0.5
         if self.mode == "dup":
-            return False                            # 데이터는 계속 흘리고 발행자만 하나 더 만든다
+            return False
         if self.use_fake and os.path.exists(
                 os.path.join(self.tmp, "restarted_" + self.p[sensor].get("unit", ""))):
             return False
@@ -166,7 +158,7 @@ class Harness:
         b = bytes(buf)
         if not self.faulting(sensor):
             pub = self.pubs.get(sensor)
-            if pub is None:        # 복구: 발행자를 다시 만든다 (드라이버가 다시 뜬 것처럼)
+            if pub is None:
                 pub = self.relay.create_publisher(self.types[sensor], self.p[sensor]["topic"], self.pub_qos)
                 self.pubs[sensor] = pub
             pub.publish(b)
@@ -174,14 +166,14 @@ class Harness:
             return
         m = self.mode
         if m == "node_gone":
-            return                      # 주 루프가 노드를 통째로 없앤다
+            return
         if m in ("vanish", "flap"):
             pub = self.pubs.pop(sensor, None)
             if pub is not None:
-                self.relay.destroy_publisher(pub)   # 발행자가 그래프에서 사라진다
+                self.relay.destroy_publisher(pub)
             return
         if m == "stall":
-            return                      # 발행자는 그대로 두고 데이터만 안 보낸다
+            return
 
     def maybe_duplicate(self, sensor):
         """duplicate: 와치독이 restart 한 뒤 발행자를 하나 더 만든다 (옛 프로세스가 안 죽은 상황).
@@ -201,7 +193,6 @@ class Harness:
                 self.extra_pubs[sensor] = self.relay.create_publisher(
                     self.types[sensor], self.p[sensor]["topic"], self.pub_qos)
 
-    # ---- 가짜 드라이버 diag (diag_* 시나리오)
     def fake_diag_tick(self):
         if self.t0 is None:
             return
@@ -209,7 +200,7 @@ class Harness:
         el = self.elapsed()
         after = el >= self.args.at
         if self.scenario == "diag_stale" and after:
-            return                      # 보고 끊김
+            return
         level = DiagnosticStatus.OK
         msg = "ok"
         if after and self.scenario == "diag_error":
@@ -231,7 +222,6 @@ class Harness:
         arr.status.append(other)
         self.fake_diag_pub.publish(arr)
 
-    # ---- 와치독 진단 수신
     def on_diag(self, msg):
         prefix = self.node_name + ": "
         now = time.monotonic()
@@ -249,7 +239,6 @@ class Harness:
                     self.last_state[sensor] = (state, faults)
                     self.events.append((now, sensor, state, faults))
 
-    # ---- 실행
     def run(self):
         if self.scenario == "hz_impact":
             return self.run_hz_impact()
@@ -279,7 +268,6 @@ class Harness:
                                                lambda b, s=s: self.on_sensor_msg(s, b),
                                                sub_qos, raw=True)
         else:
-            # 중계 없이도 "첫 메시지" 시각을 잡기 위해 가볍게 하나만 구독한다 (와치독이 아니라 테스트의 구독)
             s = self.fault_sensor
             T = self.topic_type(s)
             self.relay.create_subscription(T, self.p[s]["topic"],
@@ -311,7 +299,7 @@ class Harness:
                 if el >= self.args.duration:
                     break
                 if self.mode == "node_gone" and relay_alive and el >= self.args.at:
-                    ex.remove_node(self.relay)      # 드라이버 노드가 죽은 것처럼 그래프에서 사라진다
+                    ex.remove_node(self.relay)
                     self.relay.destroy_node()
                     relay_alive = False
                 time.sleep(0.2)
@@ -359,7 +347,6 @@ class Harness:
             sys.exit(f"{sensor}: 토픽 타입을 알 수 없음 (설정 type 또는 백 metadata)")
         return get_message(t)
 
-    # ---- Hz 영향 측정: 같은 구간을 와치독 없이(A) / 있이(B) 재생하고 독립 구독자가 Hz 를 잰다
     def run_hz_impact(self):
         import rclpy
         from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
@@ -398,7 +385,6 @@ class Harness:
             counted = False
             while time.monotonic() < t_end and play.poll() is None:
                 if not counted and time.monotonic() > t_end - self.args.duration + 8.0:
-                    # 재생 8초 뒤 (디스커버리 끝난 뒤) 센서 토픽 구독자 수를 센다
                     sub_counts["B" if with_watchdog else "A"] = {
                         s: node.count_subscribers(self.p[s]["topic"]) for s in self.sensors}
                     counted = True
@@ -416,7 +402,6 @@ class Harness:
             out = {}
             for s in self.sensors:
                 a = arrivals[s]
-                # 처음 2초(재생 램프업)와 마지막 0.5초는 버리고 잰다
                 if len(a) < 10:
                     out[s] = (0.0, len(a), 0.0)
                     continue
@@ -450,7 +435,6 @@ class Harness:
             self.expect(ca == cb, f"{s}: 와치독을 켜니 센서 토픽 구독자 수가 {ca} → {cb} 로 늘었다 (구독 금지 위반)")
         return self.report(timeline=False)
 
-    # ---- 판정
     def first(self, sensor, pred, after=-1e9):
         for t, s, state, faults in self.events:
             if s == sensor and t >= after and pred(state, faults):
@@ -466,7 +450,7 @@ class Harness:
 
     def judge(self):
         p, at = self.p, self.args.at
-        grace = float(self.args.grace)            # 와치독에 -p 로 덮어쓴 값
+        grace = float(self.args.grace)
         hold = float(p.get("fault_hold_sec", 2.0))
         slow_hold = float(p.get("slow_fault_hold_sec", 5.0))
         fs = self.fault_sensor
@@ -475,7 +459,6 @@ class Harness:
         act = (lambda st, f: st.startswith("DRY_RUN_WOULD") or st in ("ACTING", "WAIT_SHARED_ACTION"))
         is_bad = (lambda st, f: st not in ("GRACE", "HEALTHY"))
 
-        # 공통: 모든 센서가 유예 뒤 HEALTHY
         for s in self.sensors:
             h = self.first(s, lambda st, f: st == "HEALTHY")
             self.expect(h is not None and h[0] <= grace + 8.0,
@@ -509,7 +492,7 @@ class Harness:
             fault, budget = {
                 "vanish":     ("NO_PUBLISHER", hold + 3.0),
                 "node_gone":  ("NODE_NOT_VISIBLE", hold + 3.0),
-                "diag_error": ("DIAG_ERROR", slow_hold + 3.0),          # 1 Hz 보고 + 틱
+                "diag_error": ("DIAG_ERROR", slow_hold + 3.0),
                 "diag_stale": ("DIAG_STALE", diag_timeout + hold + 3.0),
             }[sc]
             hit = self.first(fs, lambda st, f: act(st, f) and fault in f, after=at)
@@ -523,8 +506,6 @@ class Harness:
             restarts = [c for c in calls if c.startswith("restart ")]
             self.expect(len(restarts) == 1, f"유닛 재시작 호출이 1회여야 하는데 {len(restarts)}회: {calls}")
             for s in self.relay_sensors:
-                # 가짜 systemctl 은 즉시 끝나서 ACTING 이 0.2초 진단 주기보다 짧을 수 있다.
-                # 그래서 "행동 뒤 유예(GRACE)" 까지 행동의 증거로 본다.
                 acted = self.first(s, lambda st, f: st in ("ACTING", "WAIT_SHARED_ACTION", "GRACE"), after=at)
                 self.expect(acted is not None, f"{s}: 행동/대기/유예 상태가 안 됨. 기록: {self.states_after(s, at)[:4]}")
                 back = self.first(s, lambda st, f: st == "HEALTHY", after=(acted[0] if acted else at))
@@ -536,7 +517,6 @@ class Harness:
                 blocked = [s for s in self.relay_sensors
                            if self.first(s, lambda st, f: st == "BLOCKED_COMMON_CAUSE", after=at)]
                 self.expect(not blocked, f"같은 유닛인데 공통 원인으로 막힘: {blocked}")
-            # 재시작한 유닛은 started_units 에 적혀야 한다 (watchdog_off.sh --all 이 읽는 파일)
             units = self.started_units()
             self.expect(p[fs]["unit"] in units,
                         f"started_units 에 {p[fs]['unit']} 가 없음: {units}")
@@ -565,7 +545,6 @@ class Harness:
             if seen:
                 self.notes.append(f"{fs}: 남이 띄운 중복 → +{seen[0] - at:.1f}s DUPLICATE_NOT_OURS 보고만, 호출 없음")
 
-        # 공통: 고장 대상이 아닌 센서는 끝까지 HEALTHY
         for s in others:
             bad = [e for e in self.states_after(s, at) if is_bad(e[1], e[2])]
             self.expect(not bad, f"{s}: 고장 대상이 아닌데 상태가 바뀜 (부수 피해) {bad[:3]}")
@@ -608,7 +587,6 @@ class Harness:
             print(f"   로그: {self.tmp}")
         return ok
 
-
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -645,7 +623,6 @@ def main():
         ok = Harness(args, scenarios[0]).run()
         sys.exit(0 if ok else 1)
 
-    # 여러 개는 시나리오마다 새 프로세스로 (rclpy 재초기화 문제 회피)
     results = {}
     for sc in scenarios:
         cmd = [sys.executable, os.path.abspath(__file__), args.bag, "--scenario", sc,
@@ -665,7 +642,6 @@ def main():
     for sc, ok in results.items():
         print(f"  {sc:<11} {'PASS' if ok else 'FAIL'}")
     sys.exit(0 if all(results.values()) else 1)
-
 
 if __name__ == "__main__":
     main()

@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# 와치독 끄기: watchdog_off.sh [--all]
-# 센서 드라이버는 안 건드림
-# --all : 와치독이 재시작해서 띄운 센서 유닛(started_units 파일에 적힌 것)까지 끔
 set -uo pipefail
 
 STATE_DIR="$HOME/.local/state/sensor_watchdog"
@@ -18,7 +15,6 @@ for a in "$@"; do
 done
 done=0
 
-# 와치독 먼저. 센서부터 끄면 와치독이 다시 켜버림
 if systemctl --user is-active --quiet "$UNIT" 2>/dev/null; then
     systemctl --user stop "$UNIT"
     echo "systemd 유닛 $UNIT 껐음"
@@ -48,7 +44,6 @@ if [ "$done" = 0 ]; then
     echo "켜져 있는 와치독이 없습니다."
 fi
 
-# --all : 와치독이 띄운 유닛
 if [ "$ALL" = 1 ]; then
     if [ ! -s "$STARTED_FILE" ]; then
         echo "와치독이 띄운 센서 유닛이 없습니다 ($STARTED_FILE 없음)."

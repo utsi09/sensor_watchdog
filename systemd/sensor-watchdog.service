@@ -1,5 +1,3 @@
-# ~/.config/systemd/user/sensor-watchdog.service  (IPC)
-# 5초 안에 WATCHDOG=1 이 안 오면 systemd 가 와치독을 재시작함
 [Unit]
 Description=Sensor watchdog
 After=lidar.service rtk-gps.service cam.service
@@ -9,11 +7,8 @@ Type=notify
 NotifyAccess=main
 WatchdogSec=5
 
-# Orin 에 올릴 땐 NODE=watchdog_orin
 Environment=CONFIG=%h/.config/sensor_watchdog/watchdog.yaml
 Environment=NODE=watchdog_ipc
-# ros2 run 으로 띄우면 안 됨. ros2 CLI 가 메인 PID 가 돼서 NotifyAccess=main 에 막히고 무한 재시작함
-# 그래서 바이너리를 직접 exec
 ExecStart=/bin/bash -c 'source %h/.config/sensor_watchdog/env.bash && source %h/watchdog_ws/install/setup.bash && exec "$(ros2 pkg prefix sensor_watchdog)/lib/sensor_watchdog/watchdog_node" --ros-args -r __node:=$NODE --params-file $CONFIG'
 
 KillSignal=SIGINT

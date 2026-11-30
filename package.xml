@@ -16,7 +16,6 @@
   <depend>diagnostic_msgs</depend>
   <depend>lifecycle_msgs</depend>
 
-  <!-- GenericSubscription이 실행 중에 타입 라이브러리를 읽는다 -->
   <exec_depend>sensor_msgs</exec_depend>
 
   <export>
